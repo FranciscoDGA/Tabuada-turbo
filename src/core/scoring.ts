@@ -7,6 +7,7 @@ import type {
   PersonalRecords,
   RecentFactAttempt,
   RoundSummary,
+  TrainingModality,
 } from './types';
 
 export function computeFactDifficultyScore(recentResults: readonly RecentFactAttempt[]): number {
@@ -41,6 +42,7 @@ export function createEmptyRecords(): PersonalRecords {
 export interface CalculateRoundSummaryParams {
   id: string;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   roundNumber: number;
   level: LevelNumber;
   timeLimitMs: number;
@@ -131,6 +133,7 @@ export function calculateRoundSummary(params: CalculateRoundSummaryParams): Roun
   return {
     id: params.id,
     moduleId: params.moduleId,
+    modality: params.modality ?? null,
     roundNumber: params.roundNumber,
     level: params.level,
     timeLimitMs,

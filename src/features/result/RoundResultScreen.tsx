@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Award,
   BarChart3,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Percent,
   RotateCcw,
   Sparkles,
+  Target,
   TimerOff,
   Trophy,
   XCircle,
@@ -17,8 +19,20 @@ import {
 import { ActionButton } from '../../components/ui/ActionButton';
 import { Card } from '../../components/ui/Card';
 import { LevelBadge } from '../../components/ui/LevelBadge';
-import { ACHIEVEMENTS } from '../../core/achievements';
-import { getNextGoalDescription } from '../../core/levels';
+import {
+  ACHIEVEMENTS,
+  getUpcomingAchievementForLevel,
+} from '../../core/achievements';
+import {
+  getApprovalMissingRequirement,
+  getNextGoalDescription,
+  getNextLevelTargetLabel,
+} from '../../core/levels';
+import {
+  formatModalityLabel,
+  getModalityProgress,
+  isValidModality,
+} from '../../core/modalities';
 import type { AnswerRecord, RoundSummary, UserProfile } from '../../core/types';
 
 export interface RoundResultScreenProps {
@@ -49,40 +63,80 @@ export function RoundResultScreen({
   const unlockedDefs = ACHIEVEMENTS.filter((def) =>
     summary.newlyUnlockedAchievements.includes(def.id),
   );
-  const nextGoalText = getNextGoalDescription(profile.levelProgress);
 
-  let headline = 'Ótimo treino!';
-  let subtitle = 'Cada rodada deixa o seu raciocínio ainda mais rápido.';
-  if (summary.promotedToLevel !== null) {
-    headline = `Parabéns! Nível ${summary.promotedToLevel} desbloqueado!`;
-    subtitle = 'Você manteve foco e velocidade em duas rodadas seguidas!';
-  } else if (summary.masteredLevel4InRound) {
-    headline = 'Desafio dos 7 Segundos Dominado!';
-    subtitle = 'Incrível! Você atingiu o ritmo olímpico máximo!';
-  } else if (summary.correctCount === summary.totalQuestions) {
-    headline = 'Rodada Perfeita! 30 de 30!';
-    subtitle = 'Precisão total do começo ao fim!';
-  } else if (summary.qualifiedForPromotion) {
-    headline = 'Rodada Elegível Concluída!';
-    subtitle = 'Falta apenas mais 1 rodada assim para você subir de nível!';
+  const modality = isValidModality(summary.modality)
+    ? summary.modality
+    : profile.selectedModality;
+  const modalityData = getModalityProgress(profile, modality);
+  const { levelProgress, unlockedAchievementIds } = modalityData;
+  const modalityLabel = formatModalityLabel(summary.modality ?? modality);
+
+  const isRoundApproved =
+    summary.qualifiedForPromotion ||
+    (summary.totalQuestions >= 30 &&
+      summary.correctCount === 30 &&
+      summary.correctWithinTimeCount === 30 &&
+      summary.wrongCount === 0 &&
+      summary.timeoutCount === 0);
+
+  const missingRequirementText = getApprovalMissingRequirement(summary);
+  const nextGoalText = getNextGoalDescription(levelProgress);
+  const nextLevelTarget = getNextLevelTargetLabel(levelProgress);
+  const upcomingAchievement = getUpcomingAchievementForLevel(
+    levelProgress,
+    unlockedAchievementIds,
+  );
+
+  let headline = 'VOCÊ ESTÁ APRENDENDO!';
+  let subtitle =
+    missingRequirementText ??
+    'Continue praticando cada pergunta com atenção e calma para chegar aos 30/30 no prazo!';
+
+  if (isRoundApproved) {
+    headline = 'INCRÍVEL! VOCÊ CONSEGUIU!';
+    if (summary.promotedToLevel !== null) {
+      subtitle = `Parabéns! Com duas rodadas seguidas de 30/30 no prazo, você desbloqueou o Nível ${summary.promotedToLevel} no modo ${modalityLabel}!`;
+    } else if (summary.masteredLevel4InRound) {
+      subtitle = `Desafio dos 7 Segundos dominado no modo ${modalityLabel}! Ritmo olímpico conquistado!`;
+    } else if (levelProgress.level4Mastered) {
+      subtitle = 'Rodada perfeita de 30/30 dentro do tempo no Nível Máximo!';
+    } else {
+      subtitle = `Rodada perfeita de 30/30 dentro do tempo! Falta apenas mais 1 rodada assim para avançar ao próximo nível!`;
+    }
   }
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 pb-10 pt-5 safe-pt safe-pb">
       {/* Banner principal */}
-      <Card
-        tone={summary.promotedToLevel || summary.masteredLevel4InRound ? 'emerald' : 'blue'}
-        className="text-center"
-      >
-        <div className="flex justify-center">
+      <Card tone={isRoundApproved ? 'emerald' : 'blue'} className="text-center">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span
+            className={[
+              'rounded-full px-3 py-1 text-xs font-extrabold uppercase',
+              isRoundApproved
+                ? 'bg-emerald-900/10 text-emerald-950'
+                : 'bg-white/20 text-white',
+            ].join(' ')}
+          >
+            Modo {modalityLabel}
+          </span>
           <LevelBadge level={summary.level} />
+          <span
+            className={[
+              'rounded-full px-3 py-1 text-xs font-extrabold uppercase',
+              isRoundApproved
+                ? 'bg-white text-emerald-800'
+                : 'bg-[#FFC928] text-slate-950',
+            ].join(' ')}
+          >
+            {isRoundApproved ? 'Aprovada • 30/30 no prazo' : 'Meta: 30/30 no prazo'}
+          </span>
         </div>
+
         <h1
           className={[
             'mt-3 font-display text-3xl font-bold leading-tight',
-            summary.promotedToLevel || summary.masteredLevel4InRound
-              ? 'text-emerald-950'
-              : 'text-white',
+            isRoundApproved ? 'text-emerald-950' : 'text-white',
           ].join(' ')}
         >
           {headline}
@@ -90,9 +144,7 @@ export function RoundResultScreen({
         <p
           className={[
             'mt-1.5 text-sm font-bold',
-            summary.promotedToLevel || summary.masteredLevel4InRound
-              ? 'text-emerald-800'
-              : 'text-blue-100',
+            isRoundApproved ? 'text-emerald-900' : 'text-blue-100',
           ].join(' ')}
         >
           {subtitle}
@@ -110,6 +162,23 @@ export function RoundResultScreen({
           </span>
         </div>
       </Card>
+
+      {/* O que faltou para aprovação quando não aprovada */}
+      {!isRoundApproved && missingRequirementText && (
+        <Card tone="amber" className="py-3.5">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#FF8738]" />
+            <div>
+              <h2 className="font-display text-base font-bold text-amber-950">
+                O que faltou para aprovar nesta rodada
+              </h2>
+              <p className="mt-0.5 text-xs font-bold leading-relaxed text-amber-900">
+                {missingRequirementText}
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Novos recordes pessoais */}
       {summary.brokenRecords.length > 0 && (
@@ -206,22 +275,44 @@ export function RoundResultScreen({
         </Card>
       </div>
 
-      {/* Situação de promoção e próximo objetivo */}
+      {/* Próximo nível e conquista correspondente */}
       <Card>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Gauge className="h-5 w-5 text-blue-600" />
             <h2 className="font-display text-lg font-bold text-slate-900">
-              Próximo Objetivo
+              Próximo Desafio ({modalityLabel})
             </h2>
           </div>
-          <LevelBadge level={profile.levelProgress.currentLevel} compact />
+          <LevelBadge level={levelProgress.currentLevel} compact />
         </div>
         <p className="mt-2 text-sm font-bold text-slate-700">{nextGoalText}</p>
-        {!profile.levelProgress.level4Mastered && (
+
+        <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+          <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-[#F6F8FC] p-2.5">
+            <Target className="mt-0.5 h-4 w-4 shrink-0 text-[#2457D6]" />
+            <div>
+              <p className="font-extrabold text-slate-700">Próximo nível</p>
+              <p className="font-bold text-slate-600">{nextLevelTarget}</p>
+            </div>
+          </div>
+          <div className="flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50/70 p-2.5">
+            <Award className="mt-0.5 h-4 w-4 shrink-0 text-[#8B5CF6]" />
+            <div>
+              <p className="font-extrabold text-violet-900">Próxima conquista</p>
+              <p className="font-bold text-slate-800">
+                {upcomingAchievement
+                  ? upcomingAchievement.title
+                  : 'Todas as medalhas conquistadas!'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {!levelProgress.level4Mastered && (
           <div className="mt-3 flex items-center gap-2">
             {[0, 1].map((slot) => {
-              const filled = slot < profile.levelProgress.consecutiveQualifyingRounds;
+              const filled = slot < levelProgress.consecutiveQualifyingRounds;
               return (
                 <div
                   key={slot}
@@ -232,7 +323,7 @@ export function RoundResultScreen({
                       : 'border-slate-200 bg-slate-50 text-slate-400',
                   ].join(' ')}
                 >
-                  {filled ? 'Rodada elegível!' : `Rodada ${slot + 1} de 2`}
+                  {filled ? '30/30 no prazo!' : `Rodada ${slot + 1} de 2`}
                 </div>
               );
             })}
@@ -309,7 +400,7 @@ export function RoundResultScreen({
       <div className="mt-1 flex flex-col gap-3">
         <ActionButton variant="success" size="xl" fullWidth onClick={onPlayAgain}>
           <RotateCcw className="h-5 w-5" />
-          <span>Treinar de novo</span>
+          <span>{isRoundApproved ? 'Treinar de novo' : 'Tentar novamente'}</span>
         </ActionButton>
         <div className="grid grid-cols-2 gap-3">
           <ActionButton variant="secondary" size="lg" fullWidth onClick={onViewPerformance}>

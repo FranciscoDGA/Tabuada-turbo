@@ -8,6 +8,17 @@ export type MathModuleId =
 
 export type MathModuleStatus = 'available' | 'coming_soon';
 
+export type TrainingModality = 'normal' | 'intermediate' | 'hard';
+
+export interface ModalityConfig {
+  id: TrainingModality;
+  name: string;
+  shortLabel: string;
+  goal: string;
+  description: string;
+  accentColor: string;
+}
+
 export type LevelNumber = 1 | 2 | 3 | 4;
 
 export type QuestionOutcome = 'correct' | 'wrong' | 'timeout';
@@ -25,6 +36,7 @@ export interface InterruptionDiagnosticEntry {
   timestamp: number;
   reason: InterruptionReason;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   level: LevelNumber;
   questionIndex: number;
 }
@@ -58,6 +70,7 @@ export interface RecentFactAttempt {
 export interface FactStatRecord {
   id: string;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   factKey: string;
   categoryKey: string;
   prompt: string;
@@ -81,6 +94,7 @@ export interface FactStatRecord {
 export interface QuestionGenerationContext {
   count: number;
   factStats: Record<string, FactStatRecord>;
+  modality?: TrainingModality;
   rng?: Rng;
 }
 
@@ -101,6 +115,7 @@ export interface AnswerRecord {
   id: string;
   roundId: string;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   level: LevelNumber;
   questionIndex: number;
   questionId: string;
@@ -120,6 +135,7 @@ export interface AnswerRecord {
 export interface RoundSummary {
   id: string;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   roundNumber: number;
   level: LevelNumber;
   timeLimitMs: number;
@@ -162,6 +178,7 @@ export interface LevelProgressState {
 export interface LevelHistoryEntry {
   id: string;
   moduleId: MathModuleId;
+  modality?: TrainingModality | null;
   fromLevel: LevelNumber;
   toLevel: LevelNumber;
   achievedAt: number;
@@ -184,6 +201,20 @@ export interface PersonalRecords {
   bestByLevel: Record<LevelNumber, LevelBestRecord>;
 }
 
+export interface ModalityTotals {
+  completedRounds: number;
+  totalQuestions: number;
+  totalCorrect: number;
+  totalCorrectWithinTime: number;
+}
+
+export interface ModalityProgressData {
+  levelProgress: LevelProgressState;
+  records: PersonalRecords;
+  totals: ModalityTotals;
+  unlockedAchievementIds: string[];
+}
+
 export interface UserSettings {
   soundEnabled: boolean;
   reducedMotion: boolean;
@@ -192,14 +223,11 @@ export interface UserSettings {
 export interface UserProfile {
   id: 'default';
   schemaVersion: number;
+  selectedModality: TrainingModality;
+  modalityProgress: Record<TrainingModality, ModalityProgressData>;
   levelProgress: LevelProgressState;
   records: PersonalRecords;
-  totals: {
-    completedRounds: number;
-    totalQuestions: number;
-    totalCorrect: number;
-    totalCorrectWithinTime: number;
-  };
+  totals: ModalityTotals;
   unlockedAchievementIds: string[];
   settings: UserSettings;
   createdAt: number;

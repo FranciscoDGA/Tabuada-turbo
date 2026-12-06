@@ -1,17 +1,20 @@
-import { evaluateAchievements } from '../achievements';
+import { evaluateModalityAchievements } from '../achievements';
 import {
   RECENT_ATTEMPT_WINDOW,
   computeDifficultyMetrics,
   normalizeFactStat,
 } from '../adaptiveIntelligence';
 import { evaluateLevelProgression, type ProgressionEvaluationResult } from '../levels';
+import { isValidModality } from '../modalities';
 import { createEmptyRecords, updatePersonalRecords } from '../scoring';
 import type {
   AnswerRecord,
   FactStatRecord,
   LevelHistoryEntry,
   MathModuleId,
+  ModalityProgressData,
   RoundSummary,
+  TrainingModality,
   UserProfile,
   UserSettings,
 } from '../types';
@@ -20,11 +23,16 @@ import {
   clearActiveRoundMarker,
   clearLocalProgress,
   readLocalLevelProgress,
+  readLocalModalityLevels,
+  readLocalSelectedModality,
   readLocalSettings,
   writeLocalLevelProgress,
+  writeLocalModalityLevels,
+  writeLocalSelectedModality,
   writeLocalSettings,
 } from './localPrefs';
 import {
+  createEmptyModalityProgress,
   normalizeRoundSummary,
   normalizeUserProfile,
   validateAnswerRecord,
@@ -44,14 +52,26 @@ export async function requestPersistentStorage(): Promise<boolean> {
 export function createDefaultProfile(now: number = Date.now()): UserProfile {
   const savedSettings = readLocalSettings();
   const savedLevel = readLocalLevelProgress();
+  const savedModality = readLocalSelectedModality() ?? 'normal';
+  const savedModalityLevels = readLocalModalityLevels();
+
+  const normalProgress = createEmptyModalityProgress(savedModalityLevels?.normal ?? savedLevel ?? undefined);
+  const intermediateProgress = createEmptyModalityProgress(savedModalityLevels?.intermediate);
+  const hardProgress = createEmptyModalityProgress(savedModalityLevels?.hard);
+
+  const modalityProgress: Record<TrainingModality, ModalityProgressData> = {
+    normal: normalProgress,
+    intermediate: intermediateProgress,
+    hard: hardProgress,
+  };
+  const activeProgress = modalityProgress[savedModality];
+
   return {
     id: 'default',
-    schemaVersion: 1,
-    levelProgress: savedLevel ?? {
-      currentLevel: 1,
-      consecutiveQualifyingRounds: 0,
-      level4Mastered: false,
-    },
+    schemaVersion: 2,
+    selectedModality: savedModality,
+    modalityProgress,
+    levelProgress: { ...activeProgress.levelProgress },
     records: createEmptyRecords(),
     totals: {
       completedRounds: 0,
@@ -69,19 +89,32 @@ export function createDefaultProfile(now: number = Date.now()): UserProfile {
   };
 }
 
+function syncProfileLocalCache(profile: UserProfile): void {
+  writeLocalSettings(profile.settings);
+  writeLocalSelectedModality(profile.selectedModality);
+  if (profile.schemaVersion >= 2) {
+    writeLocalModalityLevels({
+      normal: profile.modalityProgress.normal.levelProgress,
+      intermediate: profile.modalityProgress.intermediate.levelProgress,
+      hard: profile.modalityProgress.hard.levelProgress,
+    });
+    writeLocalLevelProgress(profile.modalityProgress[profile.selectedModality].levelProgress);
+  } else {
+    writeLocalLevelProgress(profile.levelProgress);
+  }
+}
+
 export async function getProfile(): Promise<UserProfile> {
   const db = await getDatabase();
   const fallback = createDefaultProfile();
   const existing = await db.get('profile', 'default');
   if (existing) {
     const normalized = normalizeUserProfile(existing, fallback);
-    writeLocalSettings(normalized.settings);
-    writeLocalLevelProgress(normalized.levelProgress);
+    syncProfileLocalCache(normalized);
     return normalized;
   }
   await db.put('profile', fallback);
-  writeLocalSettings(fallback.settings);
-  writeLocalLevelProgress(fallback.levelProgress);
+  syncProfileLocalCache(fallback);
   return fallback;
 }
 
@@ -105,8 +138,39 @@ export async function updateSettings(partial: Partial<UserSettings>): Promise<Us
   return updated;
 }
 
+export async function updateSelectedModality(
+  modality: TrainingModality,
+): Promise<UserProfile> {
+  const db = await getDatabase();
+  const tx = db.transaction('profile', 'readwrite');
+  const store = tx.objectStore('profile');
+  const fallback = createDefaultProfile();
+  const current = normalizeUserProfile(await store.get('default'), fallback);
+  const selectedData = current.modalityProgress[modality];
+
+  const updated: UserProfile = {
+    ...current,
+    selectedModality: modality,
+    ...(current.schemaVersion >= 2
+      ? {
+          levelProgress: selectedData.levelProgress,
+          records: selectedData.records,
+          totals: selectedData.totals,
+          unlockedAchievementIds: selectedData.unlockedAchievementIds,
+        }
+      : {}),
+    updatedAt: Date.now(),
+  };
+
+  await store.put(updated);
+  await tx.done;
+  syncProfileLocalCache(updated);
+  return updated;
+}
+
 export interface SaveCompletedRoundInput {
   moduleId: MathModuleId;
+  modality?: TrainingModality;
   summary: RoundSummary;
   answers: readonly AnswerRecord[];
 }
@@ -143,6 +207,8 @@ export async function saveCompletedRound(
 ): Promise<SaveCompletedRoundResult> {
   validateCompletedRoundInput(input);
   const { moduleId, summary, answers } = input;
+  const modality: TrainingModality =
+    input.modality ?? (isValidModality(summary.modality) ? summary.modality : 'normal');
 
   const db = await getDatabase();
   const tx = db.transaction(
@@ -168,6 +234,10 @@ export async function saveCompletedRound(
   if (alreadyStoredRound) {
     await tx.done;
     clearActiveRoundMarker();
+    const storedModality = alreadyStoredRound.modality;
+    const modLevelState = storedModality
+      ? currentProfile.modalityProgress[storedModality].levelProgress
+      : currentProfile.levelProgress;
     return {
       summary: alreadyStoredRound,
       profile: currentProfile,
@@ -175,7 +245,7 @@ export async function saveCompletedRound(
         qualified: alreadyStoredRound.qualifiedForPromotion,
         promotedToLevel: alreadyStoredRound.promotedToLevel,
         masteredLevel4Now: alreadyStoredRound.masteredLevel4InRound,
-        nextState: currentProfile.levelProgress,
+        nextState: modLevelState,
       },
       brokenRecords: alreadyStoredRound.brokenRecords,
       newlyUnlockedAchievements: alreadyStoredRound.newlyUnlockedAchievements,
@@ -184,20 +254,29 @@ export async function saveCompletedRound(
   }
 
   const rawExistingRounds = await roundsStore.index('by_moduleId').getAll(moduleId);
-  const existingRounds = rawExistingRounds
+  const existingRoundsForModality = rawExistingRounds
     .map((item) => normalizeRoundSummary(item))
-    .filter((item): item is RoundSummary => item !== null);
-  const existingFactStats = await factStatsStore.index('by_moduleId').getAll(moduleId);
+    .filter((item): item is RoundSummary => item !== null && item.modality === modality);
 
+  const rawExistingStats = await factStatsStore.index('by_moduleId').getAll(moduleId);
   const factStatMap = new Map<string, FactStatRecord>();
-  for (const rawStat of existingFactStats) {
+  for (const rawStat of rawExistingStats) {
     const normalized = normalizeFactStat(rawStat);
-    factStatMap.set(normalized.id, normalized);
+    if (normalized.modality === modality) {
+      factStatMap.set(normalized.id, normalized);
+    }
   }
 
   const touchedStatIds = new Set<string>();
+  const taggedAnswers: AnswerRecord[] = [];
   for (const answer of answers) {
-    const statId = `${moduleId}:${answer.factKey}`;
+    const taggedAnswer: AnswerRecord = {
+      ...answer,
+      modality,
+    };
+    taggedAnswers.push(taggedAnswer);
+
+    const statId = `${moduleId}:${modality}:${answer.factKey}`;
     const existing = factStatMap.get(statId);
     const prevRecent = existing?.recentResults ?? [];
     const nextRecent = [
@@ -219,6 +298,7 @@ export async function saveCompletedRound(
     const updatedStat: FactStatRecord = {
       id: statId,
       moduleId,
+      modality,
       factKey: answer.factKey,
       categoryKey: answer.categoryKey,
       prompt: existing?.prompt ?? answer.prompt,
@@ -243,12 +323,14 @@ export async function saveCompletedRound(
     touchedStatIds.add(statId);
   }
 
-  const progression = evaluateLevelProgression(currentProfile.levelProgress, summary);
+  const currentModalityData = currentProfile.modalityProgress[modality];
+  const progression = evaluateLevelProgression(currentModalityData.levelProgress, summary);
   if (progression.promotedToLevel !== null) {
     const levelEntry: LevelHistoryEntry = {
       id: `${summary.id}:level:${progression.promotedToLevel}`,
       moduleId,
-      fromLevel: currentProfile.levelProgress.currentLevel,
+      modality,
+      fromLevel: currentModalityData.levelProgress.currentLevel,
       toLevel: progression.promotedToLevel,
       achievedAt: now,
       triggerRoundId: summary.id,
@@ -256,35 +338,38 @@ export async function saveCompletedRound(
     await levelHistoryStore.put(levelEntry);
   }
 
-  const recordUpdate = updatePersonalRecords(currentProfile.records, summary);
+  const summaryWithModality: RoundSummary = {
+    ...summary,
+    modality,
+  };
+  const recordUpdate = updatePersonalRecords(currentModalityData.records, summaryWithModality);
 
   const tentativeSummary: RoundSummary = {
-    ...summary,
+    ...summaryWithModality,
     qualifiedForPromotion: progression.qualified,
     promotedToLevel: progression.promotedToLevel,
     masteredLevel4InRound: progression.masteredLevel4Now,
     brokenRecords: recordUpdate.brokenRecords,
   };
 
-  const tentativeProfile: UserProfile = {
-    ...currentProfile,
+  const tentativeModalityData: ModalityProgressData = {
     levelProgress: progression.nextState,
     records: recordUpdate.nextRecords,
     totals: {
-      completedRounds: currentProfile.totals.completedRounds + 1,
-      totalQuestions: currentProfile.totals.totalQuestions + summary.totalQuestions,
-      totalCorrect: currentProfile.totals.totalCorrect + summary.correctCount,
+      completedRounds: currentModalityData.totals.completedRounds + 1,
+      totalQuestions: currentModalityData.totals.totalQuestions + summary.totalQuestions,
+      totalCorrect: currentModalityData.totals.totalCorrect + summary.correctCount,
       totalCorrectWithinTime:
-        currentProfile.totals.totalCorrectWithinTime + summary.correctWithinTimeCount,
+        currentModalityData.totals.totalCorrectWithinTime + summary.correctWithinTimeCount,
     },
-    updatedAt: now,
+    unlockedAchievementIds: currentModalityData.unlockedAchievementIds,
   };
 
-  const allStatsArray = Array.from(factStatMap.values());
-  const achievementEval = evaluateAchievements(
-    tentativeProfile,
-    [...existingRounds, tentativeSummary],
-    allStatsArray,
+  const modalityStatsArray = Array.from(factStatMap.values());
+  const achievementEval = evaluateModalityAchievements(
+    tentativeModalityData,
+    [...existingRoundsForModality, tentativeSummary],
+    modalityStatsArray,
   );
 
   const finalSummary: RoundSummary = {
@@ -292,13 +377,36 @@ export async function saveCompletedRound(
     newlyUnlockedAchievements: achievementEval.newlyUnlockedIds,
   };
 
-  const finalProfile: UserProfile = {
-    ...tentativeProfile,
+  const finalModalityData: ModalityProgressData = {
+    ...tentativeModalityData,
     unlockedAchievementIds: achievementEval.allUnlockedIds,
   };
 
+  const nextModalityProgress: Record<TrainingModality, ModalityProgressData> = {
+    ...currentProfile.modalityProgress,
+    [modality]: finalModalityData,
+  };
+
+  const isSelectedModality = currentProfile.selectedModality === modality;
+  const activeModalityData = nextModalityProgress[currentProfile.selectedModality];
+
+  const finalProfile: UserProfile = {
+    ...currentProfile,
+    schemaVersion: 2,
+    modalityProgress: nextModalityProgress,
+    levelProgress: isSelectedModality
+      ? finalModalityData.levelProgress
+      : activeModalityData.levelProgress,
+    records: isSelectedModality ? finalModalityData.records : activeModalityData.records,
+    totals: isSelectedModality ? finalModalityData.totals : activeModalityData.totals,
+    unlockedAchievementIds: isSelectedModality
+      ? finalModalityData.unlockedAchievementIds
+      : activeModalityData.unlockedAchievementIds,
+    updatedAt: now,
+  };
+
   await roundsStore.put(finalSummary);
-  for (const answer of answers) {
+  for (const answer of taggedAnswers) {
     await answersStore.put(answer);
   }
   for (const statId of touchedStatIds) {
@@ -311,7 +419,7 @@ export async function saveCompletedRound(
 
   await tx.done;
 
-  writeLocalLevelProgress(finalProfile.levelProgress);
+  syncProfileLocalCache(finalProfile);
   clearActiveRoundMarker();
 
   return {
@@ -324,29 +432,56 @@ export async function saveCompletedRound(
   };
 }
 
+export type ModalityQueryFilter = TrainingModality | 'legacy' | 'all';
+
+export interface GetRoundsOptions {
+  modality?: ModalityQueryFilter;
+  limit?: number;
+}
+
 export async function getRounds(
   moduleId: MathModuleId,
-  limit?: number,
+  options?: number | GetRoundsOptions,
 ): Promise<RoundSummary[]> {
   const db = await getDatabase();
   const all = await db.getAllFromIndex('rounds', 'by_moduleId', moduleId);
+  const modalityFilter =
+    typeof options === 'object' && options !== null ? (options.modality ?? 'all') : 'all';
+  const limit = typeof options === 'number' ? options : options?.limit;
+
   const normalized = all
     .map((round) => normalizeRoundSummary(round))
-    .filter((round): round is RoundSummary => round !== null);
+    .filter((round): round is RoundSummary => {
+      if (round === null) return false;
+      if (modalityFilter === 'all') return true;
+      if (modalityFilter === 'legacy') return round.modality === null;
+      return round.modality === modalityFilter;
+    });
   const sorted = normalized.sort((a, b) => b.completedAt - a.completedAt);
   return typeof limit === 'number' ? sorted.slice(0, limit) : sorted;
 }
 
-export async function getFactStats(moduleId: MathModuleId): Promise<FactStatRecord[]> {
+export async function getFactStats(
+  moduleId: MathModuleId,
+  modalityFilter: ModalityQueryFilter = 'all',
+): Promise<FactStatRecord[]> {
   const db = await getDatabase();
   const raw = await db.getAllFromIndex('factStats', 'by_moduleId', moduleId);
-  return raw.map((item) => normalizeFactStat(item));
+  const normalized = raw.map((item) => normalizeFactStat(item));
+  if (modalityFilter === 'all') {
+    return normalized;
+  }
+  if (modalityFilter === 'legacy') {
+    return normalized.filter((item) => !isValidModality(item.modality));
+  }
+  return normalized.filter((item) => item.modality === modalityFilter);
 }
 
 export async function getFactStatsMap(
   moduleId: MathModuleId,
+  modality?: TrainingModality,
 ): Promise<Record<string, FactStatRecord>> {
-  const list = await getFactStats(moduleId);
+  const list = await getFactStats(moduleId, modality ?? 'all');
   const map: Record<string, FactStatRecord> = {};
   for (const item of list) {
     map[item.factKey] = item;
@@ -354,11 +489,19 @@ export async function getFactStatsMap(
   return map;
 }
 
-export async function getLevelHistory(moduleId: MathModuleId): Promise<LevelHistoryEntry[]> {
+export async function getLevelHistory(
+  moduleId: MathModuleId,
+  modalityFilter: ModalityQueryFilter = 'all',
+): Promise<LevelHistoryEntry[]> {
   const db = await getDatabase();
   const all = await db.getAllFromIndex('levelHistory', 'by_achievedAt');
   return all
-    .filter((entry) => entry.moduleId === moduleId)
+    .filter((entry) => {
+      if (entry.moduleId !== moduleId) return false;
+      if (modalityFilter === 'all') return true;
+      if (modalityFilter === 'legacy') return !isValidModality(entry.modality);
+      return entry.modality === modalityFilter;
+    })
     .sort((a, b) => b.achievedAt - a.achievedAt);
 }
 
@@ -383,7 +526,6 @@ export async function resetProgress(): Promise<UserProfile> {
   };
   await tx.objectStore('profile').put(freshProfile);
   await tx.done;
-  writeLocalSettings(freshProfile.settings);
-  writeLocalLevelProgress(freshProfile.levelProgress);
+  syncProfileLocalCache(freshProfile);
   return freshProfile;
 }

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { evaluateAnswerTiming } from '../../src/core/clock';
 import {
   TRAINING_LEVELS,
   evaluateLevelProgression,
+  getApprovalMissingRequirement,
   getLevelConfig,
   getNextGoalDescription,
+  getNextLevelTargetLabel,
 } from '../../src/core/levels';
 import {
   calculateRoundSummary,
@@ -29,6 +32,7 @@ function makeAnswers(params: {
       id: `a-${idx}`,
       roundId: 'r1',
       moduleId: 'multiplication',
+      modality: 'normal',
       level,
       questionIndex: idx++,
       questionId: `q-${idx}`,
@@ -50,6 +54,7 @@ function makeAnswers(params: {
       id: `a-${idx}`,
       roundId: 'r1',
       moduleId: 'multiplication',
+      modality: 'normal',
       level,
       questionIndex: idx++,
       questionId: `q-${idx}`,
@@ -71,6 +76,7 @@ function makeAnswers(params: {
       id: `a-${idx}`,
       roundId: 'r1',
       moduleId: 'multiplication',
+      modality: 'normal',
       level,
       questionIndex: idx++,
       questionId: `q-${idx}`,
@@ -90,38 +96,56 @@ function makeAnswers(params: {
   return list;
 }
 
-describe('Níveis de Cronômetro e Progressão', () => {
-  it('define os 4 níveis com 10s, 9s, 8s e 7s', () => {
+describe('Níveis de Cronômetro e Aprovação 30/30', () => {
+  it('define os 4 níveis com 10s, 9s, 8s e 7s e exige 30/30 no prazo', () => {
     expect(TRAINING_LEVELS).toHaveLength(4);
     expect(getLevelConfig(1).timeLimitMs).toBe(10_000);
     expect(getLevelConfig(2).timeLimitMs).toBe(9_000);
     expect(getLevelConfig(3).timeLimitMs).toBe(8_000);
     expect(getLevelConfig(4).timeLimitMs).toBe(7_000);
+    for (const lvl of TRAINING_LEVELS) {
+      expect(lvl.minCorrect).toBe(30);
+      expect(lvl.minCorrectWithinTime).toBe(30);
+      expect(lvl.requiredConsecutiveRounds).toBe(2);
+    }
   });
 
-  it('exige 2 rodadas consecutivas com >= 27 acertos e >= 24 no prazo para promover', () => {
+  it('aceita resposta exatamente no limite e rejeita 1ms após o limite', () => {
+    expect(evaluateAnswerTiming(1000, 11_000, 10_000).withinTimeLimit).toBe(true);
+    expect(evaluateAnswerTiming(1000, 11_001, 10_000).withinTimeLimit).toBe(false);
+    expect(evaluateAnswerTiming(500, 7_500, 7_000).withinTimeLimit).toBe(true);
+    expect(evaluateAnswerTiming(500, 7_501, 7_000).withinTimeLimit).toBe(false);
+  });
+
+  it('aprova somente 30/30 no prazo e preserva regra de 2 rodadas consecutivas para promoção', () => {
     const initial: LevelProgressState = {
       currentLevel: 1,
       consecutiveQualifyingRounds: 0,
       level4Mastered: false,
     };
 
-    // 1a rodada qualificada -> mantém nível 1 com streak = 1
+    // 1a rodada 30/30 no prazo -> mantém nível 1 com streak = 1
     const r1 = evaluateLevelProgression(initial, {
       level: 1,
-      correctCount: 27,
-      correctWithinTimeCount: 27,
+      totalQuestions: 30,
+      correctCount: 30,
+      wrongCount: 0,
+      timeoutCount: 0,
+      correctWithinTimeCount: 30,
     });
     expect(r1.qualified).toBe(true);
     expect(r1.promotedToLevel).toBeNull();
     expect(r1.nextState.currentLevel).toBe(1);
     expect(r1.nextState.consecutiveQualifyingRounds).toBe(1);
 
-    // 2a rodada qualificada seguida -> promove para nível 2 e reseta streak
+    // 2a rodada 30/30 no prazo seguida -> promove para nível 2 e reseta streak
     const r2 = evaluateLevelProgression(r1.nextState, {
       level: 1,
-      correctCount: 28,
-      correctWithinTimeCount: 24,
+      totalQuestions: 30,
+      correctCount: 30,
+      wrongCount: 0,
+      timeoutCount: 0,
+      correctWithinTimeCount: 30,
     });
     expect(r2.qualified).toBe(true);
     expect(r2.promotedToLevel).toBe(2);
@@ -129,33 +153,106 @@ describe('Níveis de Cronômetro e Progressão', () => {
     expect(r2.nextState.consecutiveQualifyingRounds).toBe(0);
   });
 
-  it('zera contagem se falhar critério, mas nunca rebaixa de nível', () => {
+  it('reprova 29+1 erro, 29+1 timeout e 28+2 erros sem rebaixar de nível', () => {
     const state: LevelProgressState = {
       currentLevel: 3,
       consecutiveQualifyingRounds: 1,
       level4Mastered: false,
     };
 
-    const failByCorrect = evaluateLevelProgression(state, {
+    const oneWrong = evaluateLevelProgression(state, {
       level: 3,
-      correctCount: 26,
-      correctWithinTimeCount: 26,
+      totalQuestions: 30,
+      correctCount: 29,
+      wrongCount: 1,
+      timeoutCount: 0,
+      correctWithinTimeCount: 29,
     });
-    expect(failByCorrect.qualified).toBe(false);
-    expect(failByCorrect.nextState.currentLevel).toBe(3);
-    expect(failByCorrect.nextState.consecutiveQualifyingRounds).toBe(0);
+    expect(oneWrong.qualified).toBe(false);
+    expect(oneWrong.promotedToLevel).toBeNull();
+    expect(oneWrong.nextState.currentLevel).toBe(3);
+    expect(oneWrong.nextState.consecutiveQualifyingRounds).toBe(0);
 
-    const failByWithinTime = evaluateLevelProgression(state, {
+    const oneTimeout = evaluateLevelProgression(state, {
       level: 3,
-      correctCount: 28,
-      correctWithinTimeCount: 23,
+      totalQuestions: 30,
+      correctCount: 29,
+      wrongCount: 0,
+      timeoutCount: 1,
+      correctWithinTimeCount: 29,
     });
-    expect(failByWithinTime.qualified).toBe(false);
-    expect(failByWithinTime.nextState.currentLevel).toBe(3);
-    expect(failByWithinTime.nextState.consecutiveQualifyingRounds).toBe(0);
+    expect(oneTimeout.qualified).toBe(false);
+    expect(oneTimeout.nextState.consecutiveQualifyingRounds).toBe(0);
+
+    const twoErrors = evaluateLevelProgression(state, {
+      level: 3,
+      totalQuestions: 30,
+      correctCount: 28,
+      wrongCount: 2,
+      timeoutCount: 0,
+      correctWithinTimeCount: 28,
+    });
+    expect(twoErrors.qualified).toBe(false);
+    expect(twoErrors.nextState.currentLevel).toBe(3);
+
+    const thirtyLate = evaluateLevelProgression(state, {
+      level: 3,
+      totalQuestions: 30,
+      correctCount: 30,
+      wrongCount: 0,
+      timeoutCount: 0,
+      correctWithinTimeCount: 29,
+    });
+    expect(thirtyLate.qualified).toBe(false);
   });
 
-  it('marca maestria no Nível 4 após 2 rodadas consecutivas qualificadas', () => {
+  it('gera explicações amigáveis para o que faltou na aprovação', () => {
+    const msg29Wrong = getApprovalMissingRequirement({
+      totalQuestions: 30,
+      correctCount: 29,
+      wrongCount: 1,
+      timeoutCount: 0,
+      correctWithinTimeCount: 29,
+      qualifiedForPromotion: false,
+    });
+    expect(msg29Wrong).toContain('Você acertou 29 de 30!');
+    expect(msg29Wrong).toContain('Falta apenas uma questão');
+
+    const msg29Timeout = getApprovalMissingRequirement({
+      totalQuestions: 30,
+      correctCount: 29,
+      wrongCount: 0,
+      timeoutCount: 1,
+      correctWithinTimeCount: 29,
+      qualifiedForPromotion: false,
+    });
+    expect(msg29Timeout).toContain('29 de 30');
+    expect(msg29Timeout).toContain('dentro do tempo');
+
+    const msg28 = getApprovalMissingRequirement({
+      totalQuestions: 30,
+      correctCount: 28,
+      wrongCount: 2,
+      timeoutCount: 0,
+      correctWithinTimeCount: 28,
+      qualifiedForPromotion: false,
+    });
+    expect(msg28).toContain('28 de 30');
+    expect(msg28).toContain('2 erros de cálculo');
+
+    expect(
+      getApprovalMissingRequirement({
+        totalQuestions: 30,
+        correctCount: 30,
+        wrongCount: 0,
+        timeoutCount: 0,
+        correctWithinTimeCount: 30,
+        qualifiedForPromotion: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('marca maestria no Nível 4 após 2 rodadas consecutivas com 30/30 no prazo', () => {
     const state: LevelProgressState = {
       currentLevel: 4,
       consecutiveQualifyingRounds: 1,
@@ -164,8 +261,11 @@ describe('Níveis de Cronômetro e Progressão', () => {
 
     const res = evaluateLevelProgression(state, {
       level: 4,
-      correctCount: 29,
-      correctWithinTimeCount: 29,
+      totalQuestions: 30,
+      correctCount: 30,
+      wrongCount: 0,
+      timeoutCount: 0,
+      correctWithinTimeCount: 30,
     });
 
     expect(res.qualified).toBe(true);
@@ -188,6 +288,7 @@ describe('Pontuação e Recordes Pessoais', () => {
     const summary = calculateRoundSummary({
       id: 'round-1',
       moduleId: 'multiplication',
+      modality: 'normal',
       roundNumber: 1,
       level: 1,
       timeLimitMs: 10_000,
@@ -196,6 +297,7 @@ describe('Pontuação e Recordes Pessoais', () => {
       completedAt: 100_000,
     });
 
+    expect(summary.modality).toBe('normal');
     expect(summary.totalQuestions).toBe(30);
     expect(summary.correctCount).toBe(25);
     expect(summary.wrongCount).toBe(3);
@@ -215,7 +317,7 @@ describe('Pontuação e Recordes Pessoais', () => {
     expect(recordUpdate.brokenRecords.length).toBeGreaterThan(0);
   });
 
-  it('impede contagem dupla de uma mesma pergunta e descreve o próximo objetivo', () => {
+  it('impede contagem dupla de uma mesma pergunta e descreve o próximo objetivo 30/30', () => {
     const answers = makeAnswers({
       correctOnTime: 3,
       wrong: 0,
@@ -237,13 +339,22 @@ describe('Pontuação e Recordes Pessoais', () => {
     expect(summary.totalQuestions).toBe(3);
     expect(summary.correctCount).toBe(3);
 
+    const nextDesc = getNextGoalDescription({
+      currentLevel: 2,
+      consecutiveQualifyingRounds: 1,
+      level4Mastered: false,
+    });
+    expect(nextDesc).toMatch(/30\/30/i);
+    expect(nextDesc).toMatch(/Nível 3/i);
+
     expect(
-      getNextGoalDescription({
+      getNextLevelTargetLabel({
         currentLevel: 2,
-        consecutiveQualifyingRounds: 1,
+        consecutiveQualifyingRounds: 0,
         level4Mastered: false,
       }),
-    ).toMatch(/Nível 3/i);
+    ).toMatch(/Nível 3 \(8s\)/i);
+
     expect(
       getNextGoalDescription({
         currentLevel: 4,

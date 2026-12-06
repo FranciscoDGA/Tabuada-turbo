@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Award,
   BarChart3,
   Brain,
   CheckCircle2,
@@ -9,10 +10,12 @@ import {
   Grid2x2,
   HeartHandshake,
   Lock,
+  Pause,
   Play,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Target,
   WifiOff,
   Zap,
 } from 'lucide-react';
@@ -27,33 +30,66 @@ export interface LandingPageProps {
   onEnterApp: () => void;
 }
 
+const MODALITY_HIGHLIGHTS = [
+  {
+    id: 'normal',
+    name: 'Normal',
+    badge: 'Aprendizagem e base',
+    description:
+      'Ideal para consolidar as tabuadas do 2 ao 10 com distribuição equilibrada, variedade e treino adaptativo moderado.',
+    borderClass: 'border-[#2457D6]/30 bg-blue-50/60',
+    badgeClass: 'bg-[#2457D6] text-white',
+    icon: Gauge,
+  },
+  {
+    id: 'intermediate',
+    name: 'Intermediário',
+    badge: 'Agilidade e precisão',
+    description:
+      'Traz combinações variadas e maior frequência de multiplicações que exigem recuperação rápida sem alterar o cronômetro.',
+    borderClass: 'border-[#FF8738]/35 bg-orange-50/70',
+    badgeClass: 'bg-[#FF8738] text-white',
+    icon: Flame,
+  },
+  {
+    id: 'hard',
+    name: 'Difícil',
+    badge: 'Domínio e reforço',
+    description:
+      'Dá maior atenção às multiplicações em que a criança precisa de reforço, mantendo todas as tabuadas do 2 ao 10 presentes.',
+    borderClass: 'border-[#8B5CF6]/35 bg-violet-50/70',
+    badgeClass: 'bg-[#8B5CF6] text-white',
+    icon: Sparkles,
+  },
+] as const;
+
 const HOW_IT_WORKS_STEPS = [
   {
     step: '1',
-    title: 'Escolha e prática das tabuadas',
+    title: 'Escolha a modalidade',
     description:
-      'Comece no módulo de multiplicação com as tabuadas do 2 ao 10 equilibradas em rodadas de 30 questões.',
+      'Normal, Intermediário e Difícil já ficam liberados desde o início, com níveis, histórico e conquistas separados.',
     color: 'bg-[#2457D6] text-white',
   },
   {
     step: '2',
-    title: 'Resolução dos desafios',
+    title: 'Responda com foco e controle',
     description:
-      'Cada pergunta traz 4 alternativas grandes para responder por toque antes do cronômetro terminar.',
+      'São 30 perguntas com 4 alternativas grandes. Você pode pausar sem perder a questão atual, reiniciar ou voltar ao início.',
     color: 'bg-[#FFC928] text-slate-950',
   },
   {
     step: '3',
-    title: 'Evolução nos níveis',
+    title: 'Meta 30/30 no prazo',
     description:
-      'Acertando 27+ (com 24+ no prazo) em duas rodadas seguidas, o tempo diminui de 10s até o desafio de 7s.',
+      'Para avançar de 10s até o Desafio dos 7s, conquiste 30 acertos no prazo (0 erros) em duas rodadas seguidas.',
     color: 'bg-[#FF8738] text-white',
   },
   {
     step: '4',
-    title: 'Acompanhamento real',
+    title: 'Metas visíveis e revisão real',
     description:
-      'Veja precisão, tempo médio, recordes pessoais e quais multiplicações precisam de mais reforço.',
+      'Saiba sua meta antes da rodada, acompanhe indicadores discretos de foco e reveja erros e tempos ao final.',
     color: 'bg-[#20B981] text-white',
   },
 ] as const;
@@ -61,45 +97,45 @@ const HOW_IT_WORKS_STEPS = [
 const REAL_FEATURES = [
   {
     icon: Grid2x2,
-    title: 'Tabuadas do 2 ao 10 equilibradas',
+    title: 'Multiplicação do 2 ao 10 equilibrada',
     description:
-      'Rodadas de 30 multiplicações aleatórias com variedade garantida e sem repetições consecutivas da mesma tabuada.',
+      'Rodadas de 30 questões aleatórias adaptadas à modalidade escolhida, evitando repetições seguidas da mesma tabuada.',
     tone: 'bg-blue-50 text-[#2457D6]',
   },
   {
     icon: Clock,
-    title: 'Cronômetro monotônico em 4 níveis',
+    title: 'Cronômetro monotônico (10s a 7s)',
     description:
-      'Medição precisa por pergunta nos níveis de 10, 9, 8 e 7 segundos, com bloqueio de cliques duplicados.',
+      'Níveis de 10s, 9s, 8s e 7s iguais em todas as modalidades, com medição real por pergunta e trava contra toque duplo.',
     tone: 'bg-amber-50 text-amber-700',
   },
   {
-    icon: Gauge,
-    title: 'Progressão automática justa',
+    icon: Pause,
+    title: 'Pausa, reinício e volta ao início',
     description:
-      'Sobe de nível ao cumprir a meta em duas rodadas consecutivas, sem rebaixar o estudante em um dia difícil.',
-    tone: 'bg-orange-50 text-[#FF8738]',
+      'Pause para preservar a pergunta e o tempo restante, reinicie mantendo o histórico ou retorne à página inicial. Rodadas abandonadas sem pausa não são recuperadas.',
+    tone: 'bg-sky-50 text-[#2457D6]',
   },
   {
     icon: Brain,
-    title: 'Treinamento adaptativo',
+    title: 'Treinamento adaptativo inteligente',
     description:
-      'Classifica as operações em Dominada, Em desenvolvimento ou Precisa de reforço considerando acertos e velocidade.',
+      'Classifica contas em Dominadas, Em desenvolvimento ou Para reforçar considerando precisão e velocidade.',
     tone: 'bg-violet-50 text-[#8B5CF6]',
   },
   {
-    icon: BarChart3,
-    title: 'Estatísticas e histórico local',
+    icon: Sparkles,
+    title: 'Indicadores discretos de concentração',
     description:
-      'Desempenho por tabuada, gráfico de evolução do tempo médio, revisão de erros e maior sequência de acertos.',
-    tone: 'bg-emerald-50 text-[#20B981]',
+      'Mensagens motivacionais calmas durante o percurso, sem distrair ou cobrir botões. Recurso de incentivo, não diagnóstico científico.',
+    tone: 'bg-orange-50 text-[#FF8738]',
   },
   {
-    icon: WifiOff,
-    title: 'PWA instalável e offline',
+    icon: BarChart3,
+    title: 'Estatísticas locais e PWA offline',
     description:
-      'Instale na tela inicial do Android para abrir rápido e praticar mesmo sem conexão com a internet.',
-    tone: 'bg-blue-50 text-[#2457D6]',
+      'Histórico, medalhas simbólicas, revisão de erros e funcionamento offline no Android sem anúncios ou cadastro.',
+    tone: 'bg-emerald-50 text-[#20B981]',
   },
 ] as const;
 
@@ -117,7 +153,13 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <BrandLogo size="sm" />
 
-          <nav aria-label="Seções da página" className="hidden items-center gap-6 md:flex">
+          <nav aria-label="Seções da página" className="hidden items-center gap-5 md:flex">
+            <a
+              href="#modalidades"
+              className="text-sm font-extrabold text-slate-600 transition-colors hover:text-[#2457D6]"
+            >
+              Modalidades
+            </a>
             <a
               href="#como-funciona"
               className="text-sm font-extrabold text-slate-600 transition-colors hover:text-[#2457D6]"
@@ -152,7 +194,7 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
             <div className="lg:col-span-7">
               <div className="inline-flex items-center gap-2 rounded-full border border-[#2457D6]/20 bg-[#2457D6]/10 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-[#2457D6]">
                 <Zap className="h-3.5 w-3.5 text-[#FF8738]" fill="currentColor" />
-                <span>Multiplicação do 2 ao 10 • Desafio dos 7s</span>
+                <span>Multiplicação do 2 ao 10 • 3 Modalidades • 30/30 no prazo</span>
               </div>
 
               <h1 className="mt-4 font-display text-3xl font-bold leading-tight text-slate-900 sm:text-5xl">
@@ -162,9 +204,9 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
               </h1>
 
               <p className="mt-4 max-w-xl text-base font-semibold leading-relaxed text-slate-600 sm:text-lg">
-                Feito para crianças de 8 a 10 anos ganharem agilidade e segurança na multiplicação.
-                Treine rodadas curtas de 30 perguntas, acompanhe seu progresso real e avance no seu
-                ritmo.
+                Ferramenta de treinamento matemático para crianças de 8 a 10 anos desenvolverem
+                agilidade e precisão na multiplicação, escolhendo entre os modos Normal,
+                Intermediário e Difícil rumo ao Desafio dos 7 Segundos.
               </p>
 
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -210,16 +252,26 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                   <span className="rounded-xl bg-[#2457D6]/10 px-3 py-1 font-display text-sm font-bold text-[#2457D6]">
                     12 / 30
                   </span>
-                  <span className="rounded-full bg-[#FFC928]/25 px-3 py-1 text-xs font-extrabold text-amber-950">
-                    Nível 2 • 9s
+                  <span className="rounded-full bg-[#FFC928]/25 px-2.5 py-1 text-[11px] font-extrabold text-amber-950">
+                    Normal • N2 • 9s
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-xl bg-orange-100 px-2.5 py-1 text-xs font-extrabold text-[#FF8738]">
-                    <Flame className="h-3.5 w-3.5" fill="currentColor" />8
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-[#2457D6]/20 bg-blue-50 px-2.5 py-1 text-[11px] font-extrabold text-[#1B42A8]">
+                    <Pause className="h-3 w-3" />
+                    Pausar
                   </span>
                 </div>
 
+                {/* Indicador discreto de foco e acertos */}
+                <div className="mt-2.5 flex items-center justify-between rounded-xl border border-slate-200 bg-[#F6F8FC] px-3 py-1.5 text-[11px] font-bold text-slate-700">
+                  <span className="inline-flex items-center gap-1 text-[#1B42A8]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#FF8738]" />
+                    Continue concentrado!
+                  </span>
+                  <span className="font-extrabold text-[#20B981]">Acertos: 11/30</span>
+                </div>
+
                 {/* Barra de tempo ilustrativa */}
-                <div className="mt-3 flex items-center gap-2 rounded-2xl border border-slate-200 bg-[#F6F8FC] px-3 py-2">
+                <div className="mt-2.5 flex items-center gap-2 rounded-2xl border border-slate-200 bg-[#F6F8FC] px-3 py-2">
                   <Clock className="h-4 w-4 text-[#20B981]" />
                   <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-200">
                     <div className="h-full w-3/4 rounded-full bg-[#20B981]" />
@@ -228,25 +280,25 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                 </div>
 
                 {/* Pergunta exemplo */}
-                <div className="mt-4 rounded-3xl border-2 border-[#2457D6]/15 bg-[#F6F8FC] py-6 text-center">
+                <div className="mt-3.5 rounded-3xl border-2 border-[#2457D6]/15 bg-[#F6F8FC] py-5 text-center">
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#2457D6]">
-                    Quanto é
+                    Meta: 30/30 no prazo
                   </p>
                   <p className="mt-1 font-display text-5xl font-bold text-slate-900">7 × 8 = ?</p>
                 </div>
 
                 {/* Alternativas exemplo */}
-                <div className="mt-4 grid grid-cols-2 gap-2.5">
-                  <div className="flex h-14 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
+                <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+                  <div className="flex h-13 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
                     54
                   </div>
-                  <div className="flex h-14 items-center justify-center rounded-2xl border-2 border-[#20B981] bg-[#20B981] font-display text-2xl font-bold text-white shadow-md shadow-[#20B981]/25">
+                  <div className="flex h-13 items-center justify-center rounded-2xl border-2 border-[#20B981] bg-[#20B981] font-display text-2xl font-bold text-white shadow-md shadow-[#20B981]/25">
                     56
                   </div>
-                  <div className="flex h-14 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
+                  <div className="flex h-13 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
                     48
                   </div>
-                  <div className="flex h-14 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
+                  <div className="flex h-13 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white font-display text-2xl font-bold text-slate-800">
                     63
                   </div>
                 </div>
@@ -255,7 +307,78 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
           </div>
         </section>
 
-        {/* Seção 2 — Como funciona */}
+        {/* Seção 2 — Três Modalidades Independentes + Critério 30/30 */}
+        <section id="modalidades" className="border-y border-slate-200/80 bg-white py-12 sm:py-16">
+          <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            <div className="text-center">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF8738]">
+                Todas liberadas desde o início
+              </span>
+              <h2 className="mt-1 font-display text-2xl font-bold text-slate-900 sm:text-4xl">
+                Três modalidades com evolução independente
+              </h2>
+              <p className="mx-auto mt-2 max-w-2xl text-sm font-semibold text-slate-600 sm:text-base">
+                A criança escolhe livremente a modalidade antes da rodada e evolui com nível,
+                histórico, estatísticas e conquistas separados em cada uma, mantendo os tempos de
+                10s, 9s, 8s e 7s.
+              </p>
+            </div>
+
+            <div className="mt-8 grid gap-4 md:grid-cols-3">
+              {MODALITY_HIGHLIGHTS.map((mod) => {
+                const Icon = mod.icon;
+                return (
+                  <div
+                    key={mod.id}
+                    className={`rounded-3xl border-2 p-5 shadow-xs ${mod.borderClass}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold ${mod.badgeClass}`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{mod.name}</span>
+                      </span>
+                      <span className="text-[11px] font-extrabold text-slate-600">
+                        Níveis 1 a 4
+                      </span>
+                    </div>
+                    <h3 className="mt-3 font-display text-xl font-bold text-slate-900">
+                      {mod.badge}
+                    </h3>
+                    <p className="mt-1.5 text-sm font-semibold leading-relaxed text-slate-600">
+                      {mod.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Destaque de aprovação perfeita 30/30 */}
+            <div className="mt-8 flex flex-col items-center justify-between gap-4 rounded-3xl border-2 border-[#20B981]/30 bg-emerald-50/80 p-6 text-center sm:flex-row sm:text-left">
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#20B981] text-white shadow-sm">
+                  <Target className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="font-display text-xl font-bold text-slate-900 sm:text-2xl">
+                    30 perguntas. 30 acertos. Todas dentro do tempo.
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-slate-700">
+                    Critério oficial de aprovação perfeita: sem erros e sem timeouts em 2 rodadas
+                    consecutivas para conquistar o próximo nível, sem punir novas tentativas.
+                  </p>
+                </div>
+              </div>
+              <ActionButton variant="success" size="lg" onClick={onEnterApp} className="shrink-0">
+                <span>Aceitar o desafio</span>
+                <ArrowRight className="h-4 w-4" />
+              </ActionButton>
+            </div>
+          </div>
+        </section>
+
+        {/* Seção 3 — Como funciona */}
         <section id="como-funciona" className="py-12 sm:py-16">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="text-center">
@@ -266,8 +389,8 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                 Como funciona o treinamento
               </h2>
               <p className="mx-auto mt-2 max-w-2xl text-sm font-semibold text-slate-600 sm:text-base">
-                Em poucos minutos por dia, a criança pratica as multiplicações essenciais e ganha
-                confiança para responder com rapidez.
+                Com metas claras antes, durante e depois da rodada, a criança treina matemática com
+                autonomia e sabe exatamente o que precisa para conquistar a próxima etapa.
               </p>
             </div>
 
@@ -294,7 +417,7 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
           </div>
         </section>
 
-        {/* Seção 3 — Recursos reais */}
+        {/* Seção 4 — Recursos reais */}
         <section id="recursos" className="border-y border-slate-200/80 bg-white py-12 sm:py-16">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="text-center">
@@ -332,33 +455,33 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
           </div>
         </section>
 
-        {/* Seção 4 — Experiência de aprendizagem */}
+        {/* Seção 5 — Evolução, metas e aprendizagem */}
         <section className="py-12 sm:py-16">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="grid items-center gap-6 rounded-[2rem] border-2 border-[#2457D6]/15 bg-gradient-to-br from-[#2457D6] to-[#1B42A8] p-6 text-white shadow-xl sm:p-10 lg:grid-cols-12">
               <div className="lg:col-span-7">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-[#FFC928]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Experiência de aprendizagem
+                  <Award className="h-3.5 w-3.5" />
+                  Metas claras e incentivo positivo
                 </span>
                 <h2 className="mt-3 font-display text-2xl font-bold sm:text-4xl">
                   Identifica dificuldades e incentiva sem frustrar
                 </h2>
                 <p className="mt-3 text-sm font-semibold leading-relaxed text-blue-100 sm:text-base">
-                  O motor adaptativo observa tanto os erros quanto o tempo gasto em cada conta.
-                  Multiplicações mais lentas ou difíceis aparecem com frequência moderadamente maior
-                  nos próximos treinos, sem transformar a rodada em repetição cansativa.
+                  Antes da rodada, a criança já vê a conquista e o próximo nível que poderá
+                  desbloquear. Ao final, se atingir 30/30 no prazo, celebra o avanço; se errar ou
+                  faltar tempo, descobre exatamente o que faltou para tentar novamente.
                 </p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
                 <div className="rounded-2xl bg-white/15 p-4">
                   <p className="font-display text-lg font-bold text-[#FFC928]">
-                    Revisão imediata
+                    Revisão imediata e justa
                   </p>
                   <p className="mt-1 text-xs font-semibold leading-relaxed text-blue-50">
-                    Ao final de cada rodada, a criança revê exatamente quais contas errou ou ficaram
-                    sem resposta no tempo.
+                    Ao final de cada rodada, a criança revê erros de cálculo, tempos esgotados e
+                    tempo médio, sem apagar seu histórico ou sofrer punições.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/15 p-4">
@@ -366,8 +489,8 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                     Missão da Bicicleta
                   </p>
                   <p className="mt-1 text-xs font-semibold leading-relaxed text-blue-50">
-                    Uma trilha motivacional que simboliza a meta pessoal da criança na competição,
-                    celebrando dedicação e consistência.
+                    Trilha simbólica independente por modalidade que celebra dedicação com medalhas
+                    educacionais reais — sem moedas virtuais ou compras.
                   </p>
                 </div>
               </div>
@@ -375,7 +498,7 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
           </div>
         </section>
 
-        {/* Seção 5 — Área para pais */}
+        {/* Seção 6 — Área para pais */}
         <section id="para-pais" className="border-t border-slate-200/80 bg-white py-12 sm:py-16">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -407,8 +530,8 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                   Autonomia infantil
                 </h3>
                 <p className="mt-1.5 text-sm font-semibold leading-relaxed text-slate-600">
-                  Interface simples com botões grandes, textos diretos e zero distrações comerciais
-                  para a criança estudar sozinha.
+                  Interface limpa com botões grandes, pausa explícita, zero anúncios e foco total na
+                  matemática para a criança estudar sozinha.
                 </p>
               </div>
 
@@ -418,22 +541,22 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                   Pronto para Android
                 </h3>
                 <p className="mt-1.5 text-sm font-semibold leading-relaxed text-slate-600">
-                  Pode ser instalado na tela inicial pelo Chrome no Android e utilizado até sem
-                  conexão após o carregamento inicial.
+                  Pode ser instalado na tela inicial pelo Chrome no Android e utilizado mesmo sem
+                  conexão após o primeiro carregamento.
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Seção 6 — Chamada final */}
+        {/* Seção 7 — Chamada final */}
         <section className="py-12 sm:py-16">
           <div className="mx-auto max-w-3xl px-4 text-center sm:px-6">
             <h2 className="font-display text-3xl font-bold text-slate-900 sm:text-4xl">
-              Pronto para começar sua primeira rodada de 30 perguntas?
+              Pronto para começar sua próxima rodada de 30 perguntas?
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-base font-semibold text-slate-600">
-              Entre direto no painel matemático do Tabuada Turbo e acompanhe sua evolução desde o
+              Escolha entre Normal, Intermediário ou Difícil no painel do Tabuada Turbo e evolua do
               Nível 1 (10s) até o Desafio dos 7 Segundos.
             </p>
             <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">

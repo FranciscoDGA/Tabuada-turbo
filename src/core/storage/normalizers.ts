@@ -1,11 +1,15 @@
+import { isValidModality } from '../modalities';
 import { createEmptyRecords } from '../scoring';
 import type {
   AnswerRecord,
   LevelBestRecord,
   LevelNumber,
+  LevelProgressState,
   MathModuleId,
+  ModalityProgressData,
   PersonalRecords,
   RoundSummary,
+  TrainingModality,
   UserProfile,
 } from '../types';
 
@@ -58,23 +62,107 @@ function normalizeLevelBest(raw: unknown): LevelBestRecord {
   };
 }
 
+function normalizeLevelProgress(
+  raw: unknown,
+  fallback: LevelProgressState,
+): LevelProgressState {
+  const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return {
+    currentLevel: isValidLevelNumber(obj.currentLevel)
+      ? obj.currentLevel
+      : fallback.currentLevel,
+    consecutiveQualifyingRounds: asNonNegativeInt(
+      obj.consecutiveQualifyingRounds,
+      fallback.consecutiveQualifyingRounds,
+    ),
+    level4Mastered:
+      typeof obj.level4Mastered === 'boolean'
+        ? obj.level4Mastered
+        : fallback.level4Mastered,
+  };
+}
+
+function normalizePersonalRecords(raw: unknown, fallback: PersonalRecords): PersonalRecords {
+  const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  const rawByLevel =
+    typeof obj.bestByLevel === 'object' && obj.bestByLevel !== null
+      ? (obj.bestByLevel as Record<string, unknown>)
+      : {};
+
+  return {
+    bestCorrect: asNonNegativeInt(obj.bestCorrect, fallback.bestCorrect),
+    bestCorrectWithinTime: asNonNegativeInt(
+      obj.bestCorrectWithinTime,
+      fallback.bestCorrectWithinTime,
+    ),
+    bestStreak: asNonNegativeInt(obj.bestStreak, fallback.bestStreak),
+    bestAvgResponseMs: asPositiveMsOrNull(obj.bestAvgResponseMs),
+    bestByLevel: {
+      1: normalizeLevelBest(rawByLevel['1']),
+      2: normalizeLevelBest(rawByLevel['2']),
+      3: normalizeLevelBest(rawByLevel['3']),
+      4: normalizeLevelBest(rawByLevel['4']),
+    },
+  };
+}
+
+export function createEmptyModalityProgress(
+  levelOverride?: LevelProgressState,
+): ModalityProgressData {
+  return {
+    levelProgress: levelOverride ?? {
+      currentLevel: 1,
+      consecutiveQualifyingRounds: 0,
+      level4Mastered: false,
+    },
+    records: createEmptyRecords(),
+    totals: {
+      completedRounds: 0,
+      totalQuestions: 0,
+      totalCorrect: 0,
+      totalCorrectWithinTime: 0,
+    },
+    unlockedAchievementIds: [],
+  };
+}
+
+function normalizeModalityProgress(
+  raw: unknown,
+  fallback: ModalityProgressData,
+): ModalityProgressData {
+  if (typeof raw !== 'object' || raw === null) {
+    return fallback;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTotals =
+    typeof obj.totals === 'object' && obj.totals !== null
+      ? (obj.totals as Record<string, unknown>)
+      : {};
+
+  return {
+    levelProgress: normalizeLevelProgress(obj.levelProgress, fallback.levelProgress),
+    records: normalizePersonalRecords(obj.records, fallback.records),
+    totals: {
+      completedRounds: asNonNegativeInt(
+        rawTotals.completedRounds,
+        fallback.totals.completedRounds,
+      ),
+      totalQuestions: asNonNegativeInt(rawTotals.totalQuestions, fallback.totals.totalQuestions),
+      totalCorrect: asNonNegativeInt(rawTotals.totalCorrect, fallback.totals.totalCorrect),
+      totalCorrectWithinTime: asNonNegativeInt(
+        rawTotals.totalCorrectWithinTime,
+        fallback.totals.totalCorrectWithinTime,
+      ),
+    },
+    unlockedAchievementIds: asStringArray(obj.unlockedAchievementIds),
+  };
+}
+
 export function normalizeUserProfile(raw: unknown, fallback: UserProfile): UserProfile {
   if (typeof raw !== 'object' || raw === null) {
     return fallback;
   }
   const obj = raw as Record<string, unknown>;
-  const rawLevel =
-    typeof obj.levelProgress === 'object' && obj.levelProgress !== null
-      ? (obj.levelProgress as Record<string, unknown>)
-      : {};
-  const rawRecords =
-    typeof obj.records === 'object' && obj.records !== null
-      ? (obj.records as Record<string, unknown>)
-      : {};
-  const rawByLevel =
-    typeof rawRecords.bestByLevel === 'object' && rawRecords.bestByLevel !== null
-      ? (rawRecords.bestByLevel as Record<string, unknown>)
-      : {};
   const rawTotals =
     typeof obj.totals === 'object' && obj.totals !== null
       ? (obj.totals as Record<string, unknown>)
@@ -84,39 +172,42 @@ export function normalizeUserProfile(raw: unknown, fallback: UserProfile): UserP
       ? (obj.settings as Record<string, unknown>)
       : {};
 
-  const emptyRec = createEmptyRecords();
-  const records: PersonalRecords = {
-    bestCorrect: asNonNegativeInt(rawRecords.bestCorrect, emptyRec.bestCorrect),
-    bestCorrectWithinTime: asNonNegativeInt(
-      rawRecords.bestCorrectWithinTime,
-      emptyRec.bestCorrectWithinTime,
-    ),
-    bestStreak: asNonNegativeInt(rawRecords.bestStreak, emptyRec.bestStreak),
-    bestAvgResponseMs: asPositiveMsOrNull(rawRecords.bestAvgResponseMs),
-    bestByLevel: {
-      1: normalizeLevelBest(rawByLevel['1']),
-      2: normalizeLevelBest(rawByLevel['2']),
-      3: normalizeLevelBest(rawByLevel['3']),
-      4: normalizeLevelBest(rawByLevel['4']),
-    },
-  };
+  const selectedModality: TrainingModality = isValidModality(obj.selectedModality)
+    ? obj.selectedModality
+    : fallback.selectedModality;
+
+  const hasModalityProgress =
+    typeof obj.modalityProgress === 'object' && obj.modalityProgress !== null;
+  const rawModProgress = hasModalityProgress
+    ? (obj.modalityProgress as Record<string, unknown>)
+    : {};
+
+  // Perfis legados (sem modalityProgress) preservam seus totais/níveis originais
+  // e iniciam as 3 modalidades vazias sem inventar a modalidade de origem dos dados antigos.
+  const modalityProgress: Record<TrainingModality, ModalityProgressData> = hasModalityProgress
+    ? {
+        normal: normalizeModalityProgress(rawModProgress.normal, fallback.modalityProgress.normal),
+        intermediate: normalizeModalityProgress(
+          rawModProgress.intermediate,
+          fallback.modalityProgress.intermediate,
+        ),
+        hard: normalizeModalityProgress(rawModProgress.hard, fallback.modalityProgress.hard),
+      }
+    : {
+        normal: createEmptyModalityProgress(),
+        intermediate: createEmptyModalityProgress(),
+        hard: createEmptyModalityProgress(),
+      };
+
+  const levelProgress = normalizeLevelProgress(obj.levelProgress, fallback.levelProgress);
+  const records = normalizePersonalRecords(obj.records, createEmptyRecords());
 
   return {
     id: 'default',
     schemaVersion: asNonNegativeInt(obj.schemaVersion, fallback.schemaVersion),
-    levelProgress: {
-      currentLevel: isValidLevelNumber(rawLevel.currentLevel)
-        ? rawLevel.currentLevel
-        : fallback.levelProgress.currentLevel,
-      consecutiveQualifyingRounds: asNonNegativeInt(
-        rawLevel.consecutiveQualifyingRounds,
-        fallback.levelProgress.consecutiveQualifyingRounds,
-      ),
-      level4Mastered:
-        typeof rawLevel.level4Mastered === 'boolean'
-          ? rawLevel.level4Mastered
-          : fallback.levelProgress.level4Mastered,
-    },
+    selectedModality,
+    modalityProgress,
+    levelProgress,
     records,
     totals: {
       completedRounds: asNonNegativeInt(
@@ -147,7 +238,8 @@ export function normalizeUserProfile(raw: unknown, fallback: UserProfile): UserP
 }
 
 /**
- * Normaliza registros de rodadas sem inventar métricas ausentes (ex.: `bestResponseMs` legado = `null`).
+ * Normaliza registros de rodadas sem inventar métricas ou modalidade ausente
+ * (`bestResponseMs` legado = `null`, `modality` legado = `null`).
  */
 export function normalizeRoundSummary(raw: unknown): RoundSummary | null {
   if (typeof raw !== 'object' || raw === null) {
@@ -166,6 +258,7 @@ export function normalizeRoundSummary(raw: unknown): RoundSummary | null {
   return {
     id: obj.id,
     moduleId: obj.moduleId,
+    modality: isValidModality(obj.modality) ? obj.modality : null,
     roundNumber: asNonNegativeInt(obj.roundNumber, 1),
     level: isValidLevelNumber(obj.level) ? obj.level : 1,
     timeLimitMs: asNonNegativeInt(obj.timeLimitMs, 10_000),

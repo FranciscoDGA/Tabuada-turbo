@@ -15,7 +15,7 @@ describe('Landing Page e Transição para o Dashboard', () => {
     });
   });
 
-  it('exibe as 6 seções da landing page na raiz /, abre guia de instalação e entra em /app', async () => {
+  it('apresenta as 3 modalidades, aprovação 30/30 sem referências antigas, controles e CTAs funcionais', async () => {
     render(<App />);
 
     // Hero
@@ -26,16 +26,37 @@ describe('Landing Page e Transição para o Dashboard', () => {
       screen.getByLabelText(/Demonstração visual da tela de treinamento/i),
     ).toBeInTheDocument();
 
-    // Seções 2 a 6
+    // Três modalidades independentes e aprovação perfeita 30/30
+    expect(
+      screen.getByText('Três modalidades com evolução independente'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Normal').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Intermediário').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Difícil').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText('30 perguntas. 30 acertos. Todas dentro do tempo.'),
+    ).toBeInTheDocument();
+
+    // Garante remoção total do critério antigo 27/30 e 24+
+    const fullText = document.body.textContent ?? '';
+    expect(fullText).not.toMatch(/27\/30|27\+|24\+/);
+
+    // Pausa honesta e indicadores não científicos de concentração
+    expect(screen.getByText('Pausa, reinício e volta ao início')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Rodadas abandonadas sem pausa não são recuperadas/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Indicadores discretos de concentração')).toBeInTheDocument();
+    expect(screen.getByText(/não diagnóstico científico/i)).toBeInTheDocument();
+
+    // Seções estruturais e âncoras de navegação
     expect(screen.getByText('Como funciona o treinamento')).toBeInTheDocument();
     expect(screen.getByText('Recursos focados em resultado real')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Identifica dificuldades e incentiva sem frustrar/i),
-    ).toBeInTheDocument();
     expect(screen.getByText('Pensado para pais e responsáveis')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Pronto para começar sua primeira rodada de 30 perguntas/i),
-    ).toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: 'Seções da página' });
+    const navHrefs = Array.from(nav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(navHrefs).toEqual(['#modalidades', '#como-funciona', '#recursos', '#para-pais']);
 
     // Botão funcional de instalação Android
     fireEvent.click(screen.getByRole('button', { name: 'Instalar no Android' }));

@@ -7,6 +7,7 @@ import {
   getInterruptionDiagnostics,
   peekActiveRoundMarker,
   readLocalLevelProgress,
+  readLocalModalityLevels,
   readLocalSettings,
   recordInterruptionDiagnostic,
 } from '../../src/core/storage/localPrefs';
@@ -43,6 +44,7 @@ function buildValidAnswers(params: {
       id: `${params.roundId}:a:${idx}`,
       roundId: params.roundId,
       moduleId: 'multiplication',
+      modality: 'normal',
       level: params.level,
       questionIndex: idx,
       questionId: q.id,
@@ -73,10 +75,9 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     });
   });
 
-  it('lê registros antigos do IndexedDB com segurança e sem inventar métricas ausentes', async () => {
+  it('lê registros antigos do IndexedDB com segurança, sem inventar modalidade ou métricas ausentes', async () => {
     const db = await getDatabase();
 
-    // Insere registros legados simulando versão anterior (sem novos campos)
     const legacyProfile = {
       id: 'default',
       schemaVersion: 1,
@@ -153,14 +154,17 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     expect(loadedProfile.levelProgress.level4Mastered).toBe(false);
     expect(loadedProfile.settings.soundEnabled).toBe(false);
     expect(loadedProfile.unlockedAchievementIds).toEqual(['first_round']);
+    expect(loadedProfile.modalityProgress.normal.totals.completedRounds).toBe(0);
 
     const loadedRounds = await getRounds('multiplication');
     expect(loadedRounds).toHaveLength(1);
+    expect(loadedRounds[0].modality).toBeNull();
     expect(loadedRounds[0].bestResponseMs).toBeNull();
     expect(loadedRounds[0].accuracyPercent).toBe(90);
 
     const loadedStats = await getFactStats('multiplication');
     expect(loadedStats).toHaveLength(1);
+    expect(loadedStats[0].modality).toBeNull();
     expect(loadedStats[0].masteryStatus).toBe('needs_reinforcement');
     expect(loadedStats[0].lastOutcome).toBeNull();
     expect(loadedStats[0].lastResponseTimeMs).toBeNull();
@@ -172,6 +176,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
       'tabuada_turbo_level_v1',
       JSON.stringify({ currentLevel: 99, consecutiveQualifyingRounds: -3, level4Mastered: 'nao' }),
     );
+    localStorage.setItem('tabuada_turbo_modality_levels_v1', '{broken');
     localStorage.setItem(
       'tabuada_turbo_active_round_marker_v1',
       JSON.stringify({ roundId: 'x', moduleId: 'desconhecido', level: 1, questionIndex: 0, startedAt: 1 }),
@@ -183,6 +188,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
 
     expect(readLocalSettings()).toBeNull();
     expect(readLocalLevelProgress()).toBeNull();
+    expect(readLocalModalityLevels()).toBeNull();
     expect(peekActiveRoundMarker()).toBeNull();
     expect(consumeInterruptedRoundMarker()).toBeNull();
     expect(getInterruptionDiagnostics()).toEqual([]);
@@ -192,12 +198,13 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     const answers = buildValidAnswers({
       roundId: 'invalid-timing-round',
       seed: 12,
-      correctCount: 28,
+      correctCount: 30,
       level: 1,
     });
     const summary = calculateRoundSummary({
       id: 'invalid-timing-round',
       moduleId: 'multiplication',
+      modality: 'normal',
       roundNumber: 1,
       level: 1,
       timeLimitMs: 10_000,
@@ -213,6 +220,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     await expect(
       saveCompletedRound({
         moduleId: 'multiplication',
+        modality: 'normal',
         summary,
         answers: corruptedAnswers,
       }),
@@ -225,12 +233,13 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     const answers1 = buildValidAnswers({
       roundId: 'valid-1',
       seed: 1,
-      correctCount: 28,
+      correctCount: 30,
       level: 1,
     });
     const summary1 = calculateRoundSummary({
       id: 'valid-1',
       moduleId: 'multiplication',
+      modality: 'normal',
       roundNumber: 1,
       level: 1,
       timeLimitMs: 10_000,
@@ -241,6 +250,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
 
     const save1 = await saveCompletedRound({
       moduleId: 'multiplication',
+      modality: 'normal',
       summary: summary1,
       answers: answers1,
     });
@@ -250,6 +260,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     recordInterruptionDiagnostic({
       reason: 'background_resume',
       moduleId: 'multiplication',
+      modality: 'normal',
       level: 1,
       questionIndex: 8,
     });
@@ -258,12 +269,13 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
     const answers2 = buildValidAnswers({
       roundId: 'valid-2',
       seed: 2,
-      correctCount: 27,
+      correctCount: 30,
       level: 1,
     });
     const summary2 = calculateRoundSummary({
       id: 'valid-2',
       moduleId: 'multiplication',
+      modality: 'normal',
       roundNumber: 2,
       level: 1,
       timeLimitMs: 10_000,
@@ -274,6 +286,7 @@ describe('Compatibilidade Legada, Segurança e Integridade de Persistência', ()
 
     const save2 = await saveCompletedRound({
       moduleId: 'multiplication',
+      modality: 'normal',
       summary: summary2,
       answers: answers2,
     });

@@ -4,12 +4,14 @@ import type {
   LevelNumber,
   MathModuleDefinition,
   QuestionOutcome,
+  TrainingModality,
   TrainingQuestion,
 } from './types';
 
 export interface ActiveRoundSession {
   roundId: string;
   module: MathModuleDefinition;
+  modality?: TrainingModality;
   level: LevelNumber;
   timeLimitMs: number;
   questions: TrainingQuestion[];
@@ -32,6 +34,7 @@ export function createQuestionToken(roundId: string, questionIndex: number): str
 export function createRoundSession(params: {
   roundId: string;
   module: MathModuleDefinition;
+  modality?: TrainingModality;
   level: LevelNumber;
   timeLimitMs: number;
   questions: TrainingQuestion[];
@@ -40,6 +43,7 @@ export function createRoundSession(params: {
   return {
     roundId: params.roundId,
     module: params.module,
+    modality: params.modality,
     level: params.level,
     timeLimitMs: params.timeLimitMs,
     questions: params.questions,
@@ -91,6 +95,7 @@ export function submitRoundAnswer(params: {
     id: `${session.roundId}:a:${session.currentIndex}`,
     roundId: session.roundId,
     moduleId: session.module.id,
+    modality: session.modality,
     level: session.level,
     questionIndex: session.currentIndex,
     questionId: question.id,
@@ -151,6 +156,7 @@ export function registerRoundTimeout(params: {
     id: `${session.roundId}:a:${session.currentIndex}`,
     roundId: session.roundId,
     moduleId: session.module.id,
+    modality: session.modality,
     level: session.level,
     questionIndex: session.currentIndex,
     questionId: question.id,

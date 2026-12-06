@@ -13,15 +13,24 @@ import {
 } from 'lucide-react';
 import { BicycleTrackIllustration } from '../../components/ui/BicycleTrackIllustration';
 import { Card } from '../../components/ui/Card';
+import { ModalitySelector } from '../../components/ui/ModalitySelector';
 import {
-  calculateBicycleMission,
+  calculateBicycleMissionForProgress,
   getAchievementStatuses,
 } from '../../core/achievements';
-import type { AchievementDefinition, FactStatRecord, UserProfile } from '../../core/types';
+import { getModalityConfig, getModalityProgress } from '../../core/modalities';
+import type {
+  AchievementDefinition,
+  FactStatRecord,
+  TrainingModality,
+  UserProfile,
+} from '../../core/types';
 
 export interface AchievementsScreenProps {
   profile: UserProfile;
   factStats: readonly FactStatRecord[];
+  selectedModality?: TrainingModality;
+  onSelectModality?: (modality: TrainingModality) => void;
 }
 
 function renderAchievementIcon(iconKey: AchievementDefinition['iconKey'], unlocked: boolean) {
@@ -48,9 +57,18 @@ function renderAchievementIcon(iconKey: AchievementDefinition['iconKey'], unlock
   }
 }
 
-export function AchievementsScreen({ profile, factStats }: AchievementsScreenProps) {
-  const mission = calculateBicycleMission(profile, factStats);
-  const achievements = getAchievementStatuses(profile.unlockedAchievementIds);
+export function AchievementsScreen({
+  profile,
+  factStats,
+  selectedModality = profile.selectedModality,
+  onSelectModality,
+}: AchievementsScreenProps) {
+  const modalityConfig = getModalityConfig(selectedModality);
+  const modalityData = getModalityProgress(profile, selectedModality);
+  const modalityStats = factStats.filter((stat) => stat.modality === selectedModality);
+
+  const mission = calculateBicycleMissionForProgress(modalityData, modalityStats);
+  const achievements = getAchievementStatuses(modalityData.unlockedAchievementIds);
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 pb-24 pt-4 safe-pt">
@@ -59,16 +77,27 @@ export function AchievementsScreen({ profile, factStats }: AchievementsScreenPro
           Conquistas &amp; Missão
         </h1>
         <p className="text-sm font-bold text-slate-500">
-          Acompanhe sua jornada rumo à olimpíada de matemática
+          Medalhas e evolução independentes na modalidade {modalityConfig.name}
         </p>
       </header>
+
+      {onSelectModality && (
+        <ModalitySelector
+          profile={profile}
+          selectedModality={selectedModality}
+          onSelectModality={onSelectModality}
+          variant="tabs"
+        />
+      )}
 
       {/* Área da Missão da Bicicleta */}
       <Card tone="amber">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-amber-900">
             <Bike className="h-6 w-6 text-amber-700" />
-            <h2 className="font-display text-xl font-bold">Missão da Bicicleta</h2>
+            <h2 className="font-display text-xl font-bold">
+              Missão da Bicicleta ({modalityConfig.name})
+            </h2>
           </div>
           <span className="rounded-full bg-amber-400/50 px-3 py-1 font-display text-base font-bold text-amber-950">
             {mission.progressPercent}%
@@ -94,7 +123,7 @@ export function AchievementsScreen({ profile, factStats }: AchievementsScreenPro
       <section aria-labelledby="medals-title">
         <div className="mb-2.5 flex items-center justify-between">
           <h2 id="medals-title" className="font-display text-lg font-bold text-slate-900">
-            Medalhas de Treinamento
+            Medalhas — {modalityConfig.name}
           </h2>
           <span className="rounded-full bg-blue-100 px-3 py-0.5 text-xs font-extrabold text-blue-800">
             {mission.unlockedAchievementsCount} / {mission.totalAchievementsCount}

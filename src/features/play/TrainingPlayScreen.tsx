@@ -1,11 +1,14 @@
 import {
   AlertTriangle,
+  Award,
   CheckCircle2,
   Clock,
   Flame,
   Home,
-  LogOut,
+  Pause,
+  Play,
   RotateCcw,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,10 +17,12 @@ import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { LevelBadge } from '../../components/ui/LevelBadge';
 import { soundEngine } from '../../core/audio/soundEngine';
 import { monotonicClock } from '../../core/clock';
+import { getConcentrationIndicator } from '../../core/concentration';
 import {
   createInterruptionTracker,
   type InterruptionTracker,
 } from '../../core/interruptionPolicy';
+import { getModalityConfig } from '../../core/modalities';
 import {
   createQuestionToken,
   createRoundSession,
@@ -37,15 +42,19 @@ import type {
   InterruptionReason,
   LevelNumber,
   MathModuleDefinition,
+  TrainingModality,
   TrainingQuestion,
 } from '../../core/types';
 
 export interface TrainingPlayScreenProps {
   roundId: string;
   module: MathModuleDefinition;
+  modality?: TrainingModality;
   level: LevelNumber;
   timeLimitMs: number;
   questions: TrainingQuestion[];
+  nextAchievementTitle?: string;
+  nextLevelLabel?: string;
   soundEnabled: boolean;
   reducedMotion: boolean;
   clock?: ClockType;
@@ -55,10 +64,13 @@ export interface TrainingPlayScreenProps {
     completedAt: number,
   ) => void;
   onAbortRound: () => void;
+  onExitToLanding?: () => void;
+  onRestartRound?: () => void;
   onRestartAfterInterruption: () => void;
 }
 
-type PlayPhase = 'countdown' | 'active' | 'feedback' | 'interrupted';
+type PlayPhase = 'countdown' | 'active' | 'paused' | 'feedback' | 'interrupted';
+type ActiveConfirmModal = 'none' | 'exit' | 'restart';
 
 interface FeedbackState {
   record: AnswerRecord;
@@ -77,20 +89,26 @@ const POSITIVE_MESSAGES = [
 export function TrainingPlayScreen({
   roundId,
   module,
+  modality = 'normal',
   level,
   timeLimitMs,
   questions,
+  nextAchievementTitle,
+  nextLevelLabel,
   soundEnabled,
   reducedMotion,
   clock = monotonicClock,
   onCompleteRound,
   onAbortRound,
+  onExitToLanding,
+  onRestartRound,
   onRestartAfterInterruption,
 }: TrainingPlayScreenProps) {
   const [session, setSession] = useState<ActiveRoundSession>(() =>
     createRoundSession({
       roundId,
       module,
+      modality,
       level,
       timeLimitMs,
       questions,
@@ -103,12 +121,19 @@ export function TrainingPlayScreen({
   const [displayTenths, setDisplayTenths] = useState<number>(() =>
     Math.ceil(timeLimitMs / 100),
   );
-  const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
+  const [activeModal, setActiveModal] = useState<ActiveConfirmModal>('none');
+
+  const modalityConfig = getModalityConfig(modality);
 
   const sessionRef = useRef<ActiveRoundSession>(session);
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
+
+  const phaseRef = useRef<PlayPhase>(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
 
   const timerRef = useRef<QuestionTimer | null>(null);
   const interruptionTrackerRef = useRef<InterruptionTracker | null>(null);
@@ -118,6 +143,7 @@ export function TrainingPlayScreen({
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const completedRef = useRef<boolean>(false);
   const interruptedRef = useRef<boolean>(false);
+  const pausedByModalRef = useRef<boolean>(false);
 
   const getTimer = useCallback((): QuestionTimer => {
     if (!timerRef.current) {
@@ -138,19 +164,34 @@ export function TrainingPlayScreen({
     ? createQuestionToken(session.roundId, session.currentIndex)
     : null;
 
-  const currentStreak = useMemo(() => {
+  const { currentStreak, correctCountSoFar } = useMemo(() => {
     let streak = 0;
+    let countingStreak = true;
+    let correct = 0;
     for (let i = session.answers.length - 1; i >= 0; i--) {
       if (session.answers[i].outcome === 'correct') {
-        streak += 1;
+        correct += 1;
+        if (countingStreak) {
+          streak += 1;
+        }
       } else {
-        break;
+        countingStreak = false;
       }
     }
-    return streak;
+    return { currentStreak: streak, correctCountSoFar: correct };
   }, [session.answers]);
 
-  const clearScheduledTimers = useCallback(() => {
+  const concentration = useMemo(
+    () =>
+      getConcentrationIndicator({
+        answeredCount: session.answers.length,
+        totalQuestions: questions.length,
+        currentStreak,
+      }),
+    [currentStreak, questions.length, session.answers.length],
+  );
+
+  const clearCountdownLoops = useCallback(() => {
     if (rafIdRef.current !== null) {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
@@ -159,11 +200,15 @@ export function TrainingPlayScreen({
       window.clearTimeout(timeoutIdRef.current);
       timeoutIdRef.current = null;
     }
+  }, []);
+
+  const clearScheduledTimers = useCallback(() => {
+    clearCountdownLoops();
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
       feedbackTimerRef.current = null;
     }
-  }, []);
+  }, [clearCountdownLoops]);
 
   const discardAsInterrupted = useCallback(
     (reason: InterruptionReason) => {
@@ -179,14 +224,17 @@ export function TrainingPlayScreen({
       recordInterruptionDiagnostic({
         reason,
         moduleId: module.id,
+        modality,
         level,
         questionIndex: sessionRef.current.currentIndex,
       });
 
-      setShowExitConfirm(false);
+      pausedByModalRef.current = false;
+      setActiveModal('none');
+      phaseRef.current = 'interrupted';
       setPhase('interrupted');
     },
-    [clearScheduledTimers, getInterruptionTracker, getTimer, level, module.id],
+    [clearScheduledTimers, getInterruptionTracker, getTimer, level, modality, module.id],
   );
 
   const scheduleFeedbackAdvance = useCallback(
@@ -209,6 +257,7 @@ export function TrainingPlayScreen({
         }
         setFeedback(null);
         setDisplayTenths(Math.ceil(nextSession.timeLimitMs / 100));
+        phaseRef.current = 'active';
         setPhase('active');
       };
 
@@ -219,7 +268,11 @@ export function TrainingPlayScreen({
 
   const handleTimeout = useCallback(
     (expectedToken: string) => {
-      if (interruptedRef.current || completedRef.current) {
+      if (
+        interruptedRef.current ||
+        completedRef.current ||
+        phaseRef.current === 'paused'
+      ) {
         return;
       }
       const timeoutResolution = getTimer().resolveTimeout(expectedToken, true);
@@ -247,6 +300,7 @@ export function TrainingPlayScreen({
       sessionRef.current = result.nextSession;
       setSession(result.nextSession);
       setFeedback({ record: result.answerRecord, selectedAnswer: null });
+      phaseRef.current = 'feedback';
       setPhase('feedback');
       scheduleFeedbackAdvance(
         result.nextSession,
@@ -259,7 +313,11 @@ export function TrainingPlayScreen({
 
   const handleSelectOption = useCallback(
     (optionValue: number) => {
-      if (interruptedRef.current || completedRef.current) {
+      if (
+        interruptedRef.current ||
+        completedRef.current ||
+        phaseRef.current !== 'active'
+      ) {
         return;
       }
       const expectedToken = currentQuestionToken;
@@ -279,14 +337,14 @@ export function TrainingPlayScreen({
 
       const answeredAtMs =
         resolution.reason === 'expired'
-          ? startInfo.startedAtMs + startInfo.timeLimitMs + 1
-          : startInfo.startedAtMs + resolution.responseTimeMs;
+          ? startInfo.timeLimitMs + 1
+          : resolution.responseTimeMs;
 
       const result = submitRoundAnswer({
         session: sessionRef.current,
         questionToken: expectedToken,
         selectedAnswer: optionValue,
-        questionStartedAtMs: startInfo.startedAtMs,
+        questionStartedAtMs: 0,
         answeredAtMs,
       });
 
@@ -308,6 +366,7 @@ export function TrainingPlayScreen({
         record: result.answerRecord,
         selectedAnswer: result.answerRecord.selectedAnswer,
       });
+      phaseRef.current = 'feedback';
       setPhase('feedback');
 
       const delay =
@@ -319,6 +378,141 @@ export function TrainingPlayScreen({
     [clearScheduledTimers, currentQuestionToken, getTimer, scheduleFeedbackAdvance, soundEnabled],
   );
 
+  const pauseActiveQuestion = useCallback((): boolean => {
+    if (
+      interruptedRef.current ||
+      completedRef.current ||
+      phaseRef.current !== 'active' ||
+      !currentQuestionToken
+    ) {
+      return false;
+    }
+
+    const timer = getTimer();
+    const activeInfo = timer.getActiveStartInfo();
+    if (!activeInfo || activeInfo.token !== currentQuestionToken) {
+      timer.startQuestion(currentQuestionToken, timeLimitMs);
+    }
+
+    const pauseResult = timer.pause(currentQuestionToken);
+    if (!pauseResult.paused) {
+      if (pauseResult.remainingMs <= 0) {
+        handleTimeout(currentQuestionToken);
+      }
+      return false;
+    }
+
+    clearCountdownLoops();
+    const frozenTenths = Math.ceil(pauseResult.remainingMs / 100);
+    setDisplayTenths(frozenTenths);
+    if (progressBarRef.current) {
+      const ratio =
+        timeLimitMs > 0
+          ? Math.max(0, Math.min(1, pauseResult.remainingMs / timeLimitMs))
+          : 0;
+      progressBarRef.current.style.transform = `scaleX(${ratio})`;
+    }
+
+    phaseRef.current = 'paused';
+    setPhase('paused');
+    return true;
+  }, [clearCountdownLoops, currentQuestionToken, getTimer, handleTimeout, timeLimitMs]);
+
+  const handleResumeTraining = useCallback(() => {
+    if (
+      interruptedRef.current ||
+      completedRef.current ||
+      phaseRef.current !== 'paused' ||
+      !currentQuestionToken
+    ) {
+      return;
+    }
+
+    const timer = getTimer();
+    const resumeResult = timer.resume(currentQuestionToken);
+    if (!resumeResult.resumed) {
+      return;
+    }
+
+    setDisplayTenths(Math.ceil(resumeResult.remainingMs / 100));
+    phaseRef.current = 'active';
+    setPhase('active');
+  }, [currentQuestionToken, getTimer]);
+
+  const handleOpenConfirmModal = useCallback(
+    (targetModal: 'exit' | 'restart') => {
+      if (phaseRef.current === 'active') {
+        const pausedNow = pauseActiveQuestion();
+        pausedByModalRef.current = pausedNow;
+      } else {
+        pausedByModalRef.current = false;
+      }
+      setActiveModal(targetModal);
+    },
+    [pauseActiveQuestion],
+  );
+
+  const handleCancelConfirmModal = useCallback(() => {
+    const shouldResume = pausedByModalRef.current;
+    pausedByModalRef.current = false;
+    setActiveModal('none');
+    if (shouldResume) {
+      handleResumeTraining();
+    }
+  }, [handleResumeTraining]);
+
+  const handleConfirmExit = useCallback(() => {
+    pausedByModalRef.current = false;
+    interruptedRef.current = true;
+    getTimer().invalidate();
+    getInterruptionTracker().reset();
+    clearScheduledTimers();
+    clearActiveRoundMarker();
+    recordInterruptionDiagnostic({
+      reason: 'user_exit',
+      moduleId: module.id,
+      modality,
+      level,
+      questionIndex: sessionRef.current.currentIndex,
+    });
+    setActiveModal('none');
+    if (onExitToLanding) {
+      onExitToLanding();
+    } else {
+      onAbortRound();
+    }
+  }, [
+    clearScheduledTimers,
+    getInterruptionTracker,
+    getTimer,
+    level,
+    modality,
+    module.id,
+    onAbortRound,
+    onExitToLanding,
+  ]);
+
+  const handleConfirmRestart = useCallback(() => {
+    pausedByModalRef.current = false;
+    interruptedRef.current = true;
+    getTimer().invalidate();
+    getInterruptionTracker().reset();
+    clearScheduledTimers();
+    clearActiveRoundMarker();
+    setActiveModal('none');
+    if (onRestartRound) {
+      onRestartRound();
+    } else {
+      onRestartAfterInterruption();
+    }
+  }, [
+    clearScheduledTimers,
+    getInterruptionTracker,
+    getTimer,
+    onRestartAfterInterruption,
+    onRestartRound,
+  ]);
+
   // Mantém marcador de sessão aberta em localStorage para detectar fechamento/recarregamento
   useEffect(() => {
     if (phase === 'interrupted' || completedRef.current) {
@@ -327,11 +521,12 @@ export function TrainingPlayScreen({
     setActiveRoundMarker({
       roundId: session.roundId,
       moduleId: module.id,
+      modality,
       level,
       questionIndex: session.currentIndex,
       startedAt: session.startedAt,
     });
-  }, [level, module.id, phase, session.currentIndex, session.roundId, session.startedAt]);
+  }, [level, modality, module.id, phase, session.currentIndex, session.roundId, session.startedAt]);
 
   // Contagem preparatória breve antes da 1ª pergunta
   useEffect(() => {
@@ -340,6 +535,7 @@ export function TrainingPlayScreen({
     }
     const timer = window.setTimeout(() => {
       if (countdownValue <= 1) {
+        phaseRef.current = 'active';
         setPhase('active');
       } else {
         setCountdownValue((prev) => prev - 1);
@@ -351,7 +547,8 @@ export function TrainingPlayScreen({
     };
   }, [phase, countdownValue]);
 
-  // Cronômetro monotônico definitivo por pergunta (inicia apenas após pintura visual)
+  // Cronômetro monotônico definitivo por pergunta (inicia apenas após pintura visual
+  // e preserva o tempo restante exato ao retomar de uma pausa)
   useEffect(() => {
     if (phase !== 'active' || !currentQuestionToken || interruptedRef.current) {
       return;
@@ -361,20 +558,31 @@ export function TrainingPlayScreen({
     const timer = getTimer();
 
     const startRafId = window.requestAnimationFrame(() => {
-      if (cancelled || interruptedRef.current) {
+      if (cancelled || interruptedRef.current || phaseRef.current !== 'active') {
         return;
       }
 
-      timer.startQuestion(currentQuestionToken, timeLimitMs);
-      setDisplayTenths(Math.ceil(timeLimitMs / 100));
+      const activeInfo = timer.getActiveStartInfo();
+      if (!activeInfo || activeInfo.token !== currentQuestionToken) {
+        timer.startQuestion(currentQuestionToken, timeLimitMs);
+      }
+
+      const initialRemaining = timer.getRemainingMs(currentQuestionToken);
+      setDisplayTenths(Math.ceil(initialRemaining / 100));
 
       if (progressBarRef.current) {
-        progressBarRef.current.style.transform = 'scaleX(1)';
+        const ratio =
+          timeLimitMs > 0 ? Math.max(0, Math.min(1, initialRemaining / timeLimitMs)) : 0;
+        progressBarRef.current.style.transform = `scaleX(${ratio})`;
       }
 
       const scheduleSentinel = () => {
-        if (cancelled || interruptedRef.current) {
+        if (cancelled || interruptedRef.current || phaseRef.current !== 'active') {
           return;
+        }
+        if (timeoutIdRef.current !== null) {
+          window.clearTimeout(timeoutIdRef.current);
+          timeoutIdRef.current = null;
         }
         const remaining = timer.getRemainingMs(currentQuestionToken);
         if (remaining <= 0) {
@@ -388,7 +596,7 @@ export function TrainingPlayScreen({
       };
 
       const tickVisual = () => {
-        if (cancelled || interruptedRef.current) {
+        if (cancelled || interruptedRef.current || phaseRef.current !== 'active') {
           return;
         }
         const remaining = timer.getRemainingMs(currentQuestionToken);
@@ -416,24 +624,23 @@ export function TrainingPlayScreen({
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(startRafId);
-      timer.invalidate();
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
+      if (!timer.isPaused()) {
+        timer.invalidate();
       }
-      if (timeoutIdRef.current !== null) {
-        window.clearTimeout(timeoutIdRef.current);
-        timeoutIdRef.current = null;
-      }
+      clearCountdownLoops();
     };
-  }, [phase, currentQuestionToken, timeLimitMs, getTimer, handleTimeout]);
+  }, [phase, currentQuestionToken, timeLimitMs, getTimer, handleTimeout, clearCountdownLoops]);
 
-  // Política de interrupção: detectar saída/suspensão + retomada sem permitir pausa gratuita
+  // Política de interrupção: detectar saída/suspensão + retomada quando não houver pausa explícita
   useEffect(() => {
     const tracker = getInterruptionTracker();
 
     const handleVisibilityChange = () => {
-      if (completedRef.current || interruptedRef.current) {
+      if (
+        completedRef.current ||
+        interruptedRef.current ||
+        phaseRef.current === 'paused'
+      ) {
         return;
       }
       if (document.visibilityState === 'hidden') {
@@ -451,7 +658,11 @@ export function TrainingPlayScreen({
     };
 
     const handleFreeze = () => {
-      if (completedRef.current || interruptedRef.current) {
+      if (
+        completedRef.current ||
+        interruptedRef.current ||
+        phaseRef.current === 'paused'
+      ) {
         return;
       }
       tracker.markHidden(Date.now());
@@ -460,7 +671,11 @@ export function TrainingPlayScreen({
     };
 
     const handleResume = () => {
-      if (completedRef.current || interruptedRef.current) {
+      if (
+        completedRef.current ||
+        interruptedRef.current ||
+        phaseRef.current === 'paused'
+      ) {
         return;
       }
       const resume = tracker.evaluateResume(Date.now());
@@ -474,6 +689,7 @@ export function TrainingPlayScreen({
         recordInterruptionDiagnostic({
           reason: 'page_unload',
           moduleId: module.id,
+          modality,
           level,
           questionIndex: sessionRef.current.currentIndex,
         });
@@ -499,6 +715,7 @@ export function TrainingPlayScreen({
     getInterruptionTracker,
     getTimer,
     level,
+    modality,
     module.id,
   ]);
 
@@ -522,8 +739,8 @@ export function TrainingPlayScreen({
           Treino interrompido
         </h1>
         <p className="text-base font-bold leading-relaxed text-slate-600">
-          Você saiu da tela durante a rodada. Para manter o desafio justo, o treino precisa começar
-          novamente do início.
+          Você saiu da tela sem usar o botão Pausar. Para manter o desafio justo, a rodada precisa
+          começar novamente do início.
         </p>
         <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-extrabold text-emerald-800">
           Esta rodada foi descartada e todo o seu histórico anterior continua salvo!
@@ -549,18 +766,31 @@ export function TrainingPlayScreen({
 
   if (phase === 'countdown') {
     return (
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col items-center justify-center gap-6 px-6 text-center">
-        <LevelBadge level={level} />
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col items-center justify-center gap-5 px-6 text-center">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="rounded-full bg-[#2457D6]/10 px-3 py-1 text-xs font-extrabold uppercase text-[#2457D6]">
+            Modo {modalityConfig.name}
+          </span>
+          <LevelBadge level={level} />
+        </div>
         <h1 className="font-display text-3xl font-bold text-slate-900">
           Prepare-se para a {module.name}!
         </h1>
-        <div className="flex h-36 w-36 items-center justify-center rounded-full border-8 border-blue-200 bg-blue-600 font-display text-7xl font-bold text-white shadow-xl shadow-blue-600/25">
+        <div className="flex h-32 w-32 items-center justify-center rounded-full border-8 border-blue-200 bg-blue-600 font-display text-7xl font-bold text-white shadow-xl shadow-blue-600/25">
           {countdownValue}
         </div>
-        <p className="text-base font-bold text-slate-600">
-          São {questions.length} perguntas. Toque na resposta certa o mais rápido que puder!
+        <p className="max-w-sm text-sm font-bold text-slate-600">
+          Meta do nível: <strong className="text-slate-900">30 perguntas, 30 acertos no prazo</strong>
+          . Se precisar parar por um instante, use o botão Pausar.
         </p>
-        <ActionButton variant="secondary" size="md" onClick={() => setPhase('active')}>
+        <ActionButton
+          variant="secondary"
+          size="md"
+          onClick={() => {
+            phaseRef.current = 'active';
+            setPhase('active');
+          }}
+        >
           Começar agora
         </ActionButton>
       </div>
@@ -576,48 +806,73 @@ export function TrainingPlayScreen({
       ? session.questions[session.currentIndex - 1]
       : currentQuestion;
 
+  const isPaused = phase === 'paused';
   const remainingSeconds = (displayTenths / 10).toFixed(1).replace('.', ',');
   const ratioApprox = timeLimitMs > 0 ? (displayTenths * 100) / timeLimitMs : 0;
-  const barColorClass =
-    ratioApprox > 0.5
+  const barColorClass = isPaused
+    ? 'bg-slate-400'
+    : ratioApprox > 0.5
       ? 'bg-emerald-500'
       : ratioApprox > 0.25
         ? 'bg-amber-400'
         : 'bg-rose-500';
-  const timeTextColor =
-    ratioApprox > 0.5
+  const timeTextColor = isPaused
+    ? 'text-slate-600'
+    : ratioApprox > 0.5
       ? 'text-emerald-700'
       : ratioApprox > 0.25
         ? 'text-amber-700'
         : 'text-rose-600';
 
   return (
-    <div className="mx-auto flex h-[100dvh] w-full max-w-lg flex-col justify-between overflow-hidden px-4 pb-4 pt-3 safe-pt safe-pb">
-      {/* Barra superior compacta */}
-      <header className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="rounded-xl bg-blue-100 px-3 py-1 font-display text-base font-bold text-blue-900 tabular-nums-strict">
+    <div className="mx-auto flex h-[100dvh] w-full max-w-lg flex-col justify-between overflow-hidden px-4 pb-3 pt-2.5 safe-pt safe-pb">
+      {/* Barra superior com informações da rodada e controles */}
+      <header className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="rounded-xl bg-blue-100 px-2.5 py-1 font-display text-sm font-bold text-blue-900 tabular-nums-strict">
               {displayedIndex} / {questions.length}
+            </span>
+            <span className="hidden rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] font-extrabold text-slate-700 sm:inline-block">
+              {modalityConfig.name}
             </span>
             <LevelBadge level={level} compact />
           </div>
 
-          <div className="flex items-center gap-2">
-            <span
-              className="inline-flex items-center gap-1 rounded-xl bg-amber-100 px-2.5 py-1 text-sm font-extrabold text-amber-900 tabular-nums-strict"
-              title="Sequência atual de acertos"
-            >
-              <Flame className="h-4 w-4 text-orange-500" fill="currentColor" />
-              {currentStreak}
-            </span>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setShowExitConfirm(true)}
-              aria-label="Sair do treinamento"
+              disabled={phase !== 'active' && phase !== 'paused'}
+              onClick={() => {
+                if (phase === 'paused') {
+                  handleResumeTraining();
+                } else {
+                  pauseActiveQuestion();
+                }
+              }}
+              aria-label={isPaused ? 'Continuar rodada' : 'Pausar rodada'}
+              className="touch-target inline-flex h-10 items-center gap-1 rounded-xl border-2 border-[#2457D6]/25 bg-blue-50 px-2.5 text-xs font-extrabold text-[#1B42A8] hover:bg-blue-100 disabled:opacity-45"
+            >
+              {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              <span>{isPaused ? 'Retomar' : 'Pausar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenConfirmModal('restart')}
+              aria-label="Reiniciar rodada"
+              title="Reiniciar rodada"
+              className="touch-target flex h-10 w-10 items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenConfirmModal('exit')}
+              aria-label="Sair para a página inicial"
+              title="Voltar à página inicial"
               className="touch-target flex h-10 w-10 items-center justify-center rounded-xl border-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             >
-              <LogOut className="h-4 w-4" />
+              <Home className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -625,15 +880,35 @@ export function TrainingPlayScreen({
         {/* Barra de progresso das 30 perguntas */}
         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
           <div
-            className="h-full rounded-full bg-blue-600 transition-all duration-200"
+            className="h-full rounded-full bg-[#2457D6] transition-all duration-200"
             style={{ width: `${(displayedIndex / questions.length) * 100}%` }}
           />
         </div>
 
+        {/* Indicadores discretos de concentração, acertos e metas (sem cobrir alternativas) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl bg-white/85 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 border border-slate-200/80">
+          <span className="inline-flex items-center gap-1 text-[#1B42A8]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FF8738]" />
+            <span>{concentration.message}</span>
+          </span>
+          <div className="flex items-center gap-2 tabular-nums-strict">
+            <span className="text-emerald-700 font-extrabold">
+              Acertos: {correctCountSoFar}/30
+            </span>
+            <span
+              className="inline-flex items-center gap-0.5 text-amber-800"
+              title="Sequência atual de acertos"
+            >
+              <Flame className="h-3.5 w-3.5 text-orange-500" fill="currentColor" />
+              {currentStreak}
+            </span>
+          </div>
+        </div>
+
         {/* Cronômetro visual da pergunta */}
-        <div className="flex items-center gap-3 rounded-2xl border-2 border-slate-200 bg-white px-3 py-2 shadow-xs">
-          <Clock className={`h-5 w-5 shrink-0 ${timeTextColor}`} />
-          <div className="h-3.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+        <div className="flex items-center gap-2.5 rounded-2xl border-2 border-slate-200 bg-white px-3 py-1.5 shadow-xs">
+          <Clock className={`h-4 w-4 shrink-0 ${timeTextColor}`} />
+          <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
             <div
               ref={progressBarRef}
               className={`h-full w-full origin-left rounded-full transition-colors duration-150 ${barColorClass}`}
@@ -641,58 +916,125 @@ export function TrainingPlayScreen({
             />
           </div>
           <span
-            className={`min-w-[48px] text-right font-display text-lg font-bold tabular-nums-strict ${timeTextColor}`}
+            className={`min-w-[46px] text-right font-display text-base font-bold tabular-nums-strict ${timeTextColor}`}
           >
             {remainingSeconds}s
           </span>
         </div>
       </header>
 
-      {/* Cartão da conta matemática */}
-      <main className="my-2 flex flex-1 flex-col items-center justify-center">
-        {shownQuestion && (
-          <div className="flex w-full flex-col items-center justify-center rounded-3xl border-2 border-blue-200 bg-white px-4 py-6 shadow-lg shadow-blue-900/5 sm:py-8">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-blue-600">
-              Pergunta {displayedIndex} de {questions.length}
-            </p>
-            <p className="mt-1 font-display text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl">
-              {shownQuestion.prompt} = ?
-            </p>
-
-            {/* Feedback visual imediato */}
-            <div className="mt-3 flex min-h-[32px] items-center justify-center">
-              {phase === 'feedback' && feedback && (
-                <>
-                  {feedback.record.outcome === 'correct' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3.5 py-1 text-sm font-extrabold text-emerald-800">
-                      <CheckCircle2 className="h-4 w-4" />
-                      {POSITIVE_MESSAGES[feedback.record.questionIndex % POSITIVE_MESSAGES.length]}{' '}
-                      ({(feedback.record.responseTimeMs / 1000).toFixed(1)}s)
-                    </span>
-                  )}
-                  {feedback.record.outcome === 'wrong' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3.5 py-1 text-sm font-extrabold text-rose-800">
-                      <XCircle className="h-4 w-4" />
-                      Quase! A resposta certa é {shownQuestion.correctAnswer}
-                    </span>
-                  )}
-                  {feedback.record.outcome === 'timeout' && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-extrabold text-amber-900">
-                      <Clock className="h-4 w-4" />
-                      Tempo esgotado! Resposta certa: {shownQuestion.correctAnswer}
-                    </span>
-                  )}
-                </>
-              )}
+      {/* Área central: tela simples de pausa OU cartão da multiplicação */}
+      <main className="my-1.5 flex flex-1 flex-col items-center justify-center">
+        {isPaused ? (
+          <div
+            role="region"
+            aria-label="Treinamento pausado"
+            className="flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-[#2457D6]/30 bg-white px-5 py-6 text-center shadow-lg"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-100 text-[#2457D6]">
+              <Pause className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="font-display text-2xl font-bold text-slate-900">
+                Treinamento pausado
+              </h2>
+              <p className="mt-1 text-xs font-bold text-slate-600">
+                Pergunta {displayedIndex} de {questions.length} preservada • Tempo restante:{' '}
+                <strong className="text-[#2457D6]">{remainingSeconds}s</strong>
+              </p>
+            </div>
+            <ActionButton
+              variant="success"
+              size="lg"
+              fullWidth
+              onClick={handleResumeTraining}
+            >
+              <Play className="h-5 w-5" fill="currentColor" />
+              <span>Continuar treinamento</span>
+            </ActionButton>
+            <div className="grid w-full grid-cols-2 gap-2">
+              <ActionButton
+                variant="secondary"
+                size="md"
+                onClick={() => handleOpenConfirmModal('restart')}
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span className="text-xs">Reiniciar</span>
+              </ActionButton>
+              <ActionButton
+                variant="secondary"
+                size="md"
+                onClick={() => handleOpenConfirmModal('exit')}
+              >
+                <Home className="h-4 w-4" />
+                <span className="text-xs">Página inicial</span>
+              </ActionButton>
             </div>
           </div>
+        ) : (
+          shownQuestion && (
+            <div className="flex w-full flex-col items-center justify-center rounded-3xl border-2 border-blue-200 bg-white px-4 py-4 shadow-lg shadow-blue-900/5 sm:py-6">
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-extrabold text-slate-500">
+                <span className="uppercase tracking-wider text-blue-600">
+                  Pergunta {displayedIndex} de {questions.length}
+                </span>
+                <span>•</span>
+                <span>Concluídas: {session.answers.length}/30</span>
+                <span>•</span>
+                <span>Meta: 30/30</span>
+              </div>
+
+              <p className="mt-1 font-display text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl">
+                {shownQuestion.prompt} = ?
+              </p>
+
+              {/* Feedback visual imediato ou próxima conquista */}
+              <div className="mt-2.5 flex min-h-[30px] items-center justify-center">
+                {phase === 'feedback' && feedback ? (
+                  <>
+                    {feedback.record.outcome === 'correct' && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3.5 py-1 text-sm font-extrabold text-emerald-800">
+                        <CheckCircle2 className="h-4 w-4" />
+                        {POSITIVE_MESSAGES[feedback.record.questionIndex % POSITIVE_MESSAGES.length]}{' '}
+                        ({(feedback.record.responseTimeMs / 1000).toFixed(1)}s)
+                      </span>
+                    )}
+                    {feedback.record.outcome === 'wrong' && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3.5 py-1 text-sm font-extrabold text-rose-800">
+                        <XCircle className="h-4 w-4" />
+                        Quase! A resposta certa é {shownQuestion.correctAnswer}
+                      </span>
+                    )}
+                    {feedback.record.outcome === 'timeout' && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3.5 py-1 text-sm font-extrabold text-amber-900">
+                        <Clock className="h-4 w-4" />
+                        Tempo esgotado! Resposta certa: {shownQuestion.correctAnswer}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  (nextAchievementTitle || nextLevelLabel) && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600">
+                      <Award className="h-3.5 w-3.5 shrink-0 text-[#8B5CF6]" />
+                      <span className="truncate max-w-[260px]">
+                        {nextAchievementTitle
+                          ? `Próxima conquista: ${nextAchievementTitle}`
+                          : `Meta: ${nextLevelLabel}`}
+                      </span>
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+          )
         )}
       </main>
 
-      {/* Grade 2x2 de 4 alternativas táteis */}
-      <section aria-label="Alternativas de resposta" className="grid grid-cols-2 gap-3">
+      {/* Grade 2x2 de 4 alternativas táteis (sempre bloqueadas quando pausado ou em feedback) */}
+      <section aria-label="Alternativas de resposta" className="grid grid-cols-2 gap-2.5">
         {shownQuestion?.options.map((optionValue) => {
           const isFeedback = phase === 'feedback' && feedback !== null;
+          const isLocked = phase !== 'active';
           const isCorrectOption = optionValue === shownQuestion.correctAnswer;
           const isChosen = isFeedback && feedback.selectedAnswer === optionValue;
 
@@ -710,16 +1052,19 @@ export function TrainingPlayScreen({
               buttonStyle =
                 'bg-slate-100 text-slate-400 border-2 border-slate-200 opacity-70';
             }
+          } else if (isPaused) {
+            buttonStyle =
+              'bg-slate-100 text-slate-400 border-2 border-slate-200 opacity-60 cursor-not-allowed';
           }
 
           return (
             <button
               key={optionValue}
               type="button"
-              disabled={isFeedback}
+              disabled={isLocked}
               onClick={() => handleSelectOption(optionValue)}
               className={[
-                'touch-target flex min-h-[78px] items-center justify-center rounded-3xl font-display text-4xl font-bold tabular-nums-strict transition-all duration-100 sm:min-h-[88px]',
+                'touch-target flex min-h-[74px] items-center justify-center rounded-3xl font-display text-4xl font-bold tabular-nums-strict transition-all duration-100 sm:min-h-[88px]',
                 'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-400',
                 buttonStyle,
               ].join(' ')}
@@ -731,27 +1076,25 @@ export function TrainingPlayScreen({
       </section>
 
       <ConfirmModal
-        open={showExitConfirm}
+        open={activeModal === 'exit'}
         title="Sair da rodada?"
-        description="Esta rodada em andamento será descartada, mas suas rodadas já concluídas continuam salvas."
-        confirmLabel="Sim, sair"
-        cancelLabel="Continuar jogando"
-        onConfirm={() => {
-          interruptedRef.current = true;
-          getTimer().invalidate();
-          getInterruptionTracker().reset();
-          clearScheduledTimers();
-          clearActiveRoundMarker();
-          recordInterruptionDiagnostic({
-            reason: 'user_exit',
-            moduleId: module.id,
-            level,
-            questionIndex: sessionRef.current.currentIndex,
-          });
-          setShowExitConfirm(false);
-          onAbortRound();
-        }}
-        onCancel={() => setShowExitConfirm(false)}
+        description="Você deseja sair desta rodada? O progresso desta rodada será perdido."
+        confirmLabel="Sair para a página inicial"
+        cancelLabel="Continuar treinando"
+        confirmVariant="danger"
+        onConfirm={handleConfirmExit}
+        onCancel={handleCancelConfirmModal}
+      />
+
+      <ConfirmModal
+        open={activeModal === 'restart'}
+        title="Reiniciar rodada?"
+        description={`Uma nova sequência de 30 perguntas será gerada no modo ${modalityConfig.name} (${level}º nível). Seu histórico, estatísticas e conquistas anteriores permanecem salvos.`}
+        confirmLabel="Reiniciar rodada"
+        cancelLabel="Continuar treinando"
+        confirmVariant="warning"
+        onConfirm={handleConfirmRestart}
+        onCancel={handleCancelConfirmModal}
       />
     </div>
   );

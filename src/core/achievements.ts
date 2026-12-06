@@ -3,7 +3,10 @@ import type {
   AchievementStatus,
   BicycleMissionProgress,
   FactStatRecord,
+  LevelProgressState,
+  ModalityProgressData,
   RoundSummary,
+  TrainingModality,
   UserProfile,
 } from './types';
 
@@ -27,15 +30,15 @@ export const ACHIEVEMENTS: readonly AchievementDefinition[] = [
     iconKey: 'zap',
   },
   {
-    id: 'accuracy_27',
-    title: 'Mira Olímpica',
-    description: 'Alcance 27 ou mais acertos em uma rodada.',
+    id: 'consistent_promotion',
+    title: 'Consistência 30/30',
+    description: 'Conclua 2 rodadas seguidas com 30/30 no prazo e conquiste um novo nível.',
     iconKey: 'target',
   },
   {
     id: 'perfect_round',
     title: 'Rodada Perfeita',
-    description: 'Acerte todas as 30 perguntas da rodada.',
+    description: 'Acerte todas as 30 perguntas da rodada dentro do tempo.',
     iconKey: 'crown',
   },
   {
@@ -65,7 +68,7 @@ export const ACHIEVEMENTS: readonly AchievementDefinition[] = [
   {
     id: 'level_4_master',
     title: 'Pronto para a Olimpíada',
-    description: 'Domine o Nível 4 vencendo o critério em 2 rodadas seguidas.',
+    description: 'Domine o Nível 4 com 30/30 no prazo em 2 rodadas seguidas.',
     iconKey: 'trophy',
   },
   {
@@ -96,37 +99,47 @@ function collectPracticedCategories(factStats: readonly FactStatRecord[]): Set<s
   return categories;
 }
 
-export function evaluateAchievements(
-  profile: UserProfile,
+export function evaluateModalityAchievements(
+  progress: Pick<
+    ModalityProgressData,
+    'levelProgress' | 'records' | 'totals' | 'unlockedAchievementIds'
+  >,
   rounds: readonly RoundSummary[],
   factStats: readonly FactStatRecord[],
 ): { allUnlockedIds: string[]; newlyUnlockedIds: string[] } {
-  const alreadyUnlocked = new Set(profile.unlockedAchievementIds);
+  const alreadyUnlocked = new Set(progress.unlockedAchievementIds);
   const newlyUnlockedIds: string[] = [];
 
   const practicedCategories = collectPracticedCategories(factStats);
   const bestRoundStreak = Math.max(
-    profile.records.bestStreak,
+    progress.records.bestStreak,
     ...rounds.map((r) => r.maxStreak),
     0,
   );
-  const bestRoundCorrect = Math.max(
-    profile.records.bestCorrect,
-    ...rounds.map((r) => r.correctCount),
-    0,
+  const hasPerfectRoundOnTime = rounds.some(
+    (r) =>
+      r.totalQuestions >= 30 &&
+      r.correctCount >= 30 &&
+      r.correctWithinTimeCount >= 30 &&
+      r.wrongCount === 0 &&
+      r.timeoutCount === 0,
   );
+  const hasConsistentPromotion =
+    progress.levelProgress.currentLevel >= 2 ||
+    progress.levelProgress.level4Mastered ||
+    rounds.some((r) => r.promotedToLevel !== null || r.masteredLevel4InRound);
 
   const checks: Record<string, boolean> = {
-    first_round: profile.totals.completedRounds >= 1,
+    first_round: progress.totals.completedRounds >= 1,
     streak_10: bestRoundStreak >= 10,
     streak_20: bestRoundStreak >= 20,
-    accuracy_27: bestRoundCorrect >= 27,
-    perfect_round: bestRoundCorrect >= 30,
-    five_rounds: profile.totals.completedRounds >= 5,
-    level_2: profile.levelProgress.currentLevel >= 2,
-    level_3: profile.levelProgress.currentLevel >= 3,
-    level_4: profile.levelProgress.currentLevel >= 4,
-    level_4_master: profile.levelProgress.level4Mastered,
+    consistent_promotion: hasConsistentPromotion,
+    perfect_round: hasPerfectRoundOnTime,
+    five_rounds: progress.totals.completedRounds >= 5,
+    level_2: progress.levelProgress.currentLevel >= 2,
+    level_3: progress.levelProgress.currentLevel >= 3,
+    level_4: progress.levelProgress.currentLevel >= 4,
+    level_4_master: progress.levelProgress.level4Mastered,
     tables_explorer: practicedCategories.size >= 9,
   };
 
@@ -143,6 +156,14 @@ export function evaluateAchievements(
   };
 }
 
+export function evaluateAchievements(
+  profile: UserProfile,
+  rounds: readonly RoundSummary[],
+  factStats: readonly FactStatRecord[],
+): { allUnlockedIds: string[]; newlyUnlockedIds: string[] } {
+  return evaluateModalityAchievements(profile, rounds, factStats);
+}
+
 export function getAchievementStatuses(unlockedIds: readonly string[]): AchievementStatus[] {
   const set = new Set(unlockedIds);
   return ACHIEVEMENTS.map((definition) => ({
@@ -151,47 +172,86 @@ export function getAchievementStatuses(unlockedIds: readonly string[]): Achievem
   }));
 }
 
+export function getUpcomingAchievementForLevel(
+  levelProgress: LevelProgressState,
+  unlockedIds: readonly string[],
+): AchievementDefinition | null {
+  let targetId: string | null = null;
+  if (!levelProgress.level4Mastered) {
+    switch (levelProgress.currentLevel) {
+      case 1:
+        targetId = 'level_2';
+        break;
+      case 2:
+        targetId = 'level_3';
+        break;
+      case 3:
+        targetId = 'level_4';
+        break;
+      case 4:
+        targetId = 'level_4_master';
+        break;
+    }
+  }
+
+  const unlockedSet = new Set(unlockedIds);
+  if (targetId && !unlockedSet.has(targetId)) {
+    const found = ACHIEVEMENTS.find((entry) => entry.id === targetId);
+    if (found) {
+      return found;
+    }
+  }
+
+  return ACHIEVEMENTS.find((entry) => !unlockedSet.has(entry.id)) ?? null;
+}
+
 const MISSION_STAGES = [
   {
     title: 'Largada na Trilha',
-    description: 'Sua bicicleta simboliza seu grande sonho na olimpíada. Cada rodada fortalece seu raciocínio!',
+    description:
+      'Sua bicicleta simboliza seu grande sonho na olimpíada. Cada rodada fortalece seu raciocínio!',
     nextMilestone: 'Complete sua primeira rodada para dar as primeiras pedaladas.',
   },
   {
     title: 'Aquecimento das Rodas',
     description: 'Ótimo começo! Você já está ganhando confiança nas tabuadas do 2 ao 10.',
-    nextMilestone: 'Continue treinando para alcançar 27 acertos e subir de nível.',
+    nextMilestone: 'Continue treinando para alcançar 30/30 acertos no prazo e subir de nível.',
   },
   {
     title: 'Pedal Firme',
     description: 'Sua velocidade está crescendo! Continue buscando precisão sem perder a calma.',
-    nextMilestone: 'Avance nos níveis para acelerar rumo ao desafio dos 7 segundos.',
+    nextMilestone: 'Avance nos níveis com 30/30 no prazo rumo ao desafio dos 7 segundos.',
   },
   {
     title: 'Marcha Turbo',
     description: 'Você está cada vez mais perto da velocidade olímpica!',
-    nextMilestone: 'Chegue ao Nível 4 e conquiste duas rodadas seguidas com 27+ acertos.',
+    nextMilestone:
+      'Chegue ao Nível 4 e conquiste duas rodadas seguidas com 30/30 acertos no prazo.',
   },
   {
     title: 'Pronto para a Olimpíada!',
-    description: 'Velocidade e precisão de campeonato! Continue treinando para manter o ritmo afiado.',
-    nextMilestone: 'Bata seus próprios recordes de tempo médio e rodadas perfeitas.',
+    description:
+      'Velocidade e precisão de campeonato! Continue treinando para manter o ritmo afiado.',
+    nextMilestone: 'Bata seus próprios recordes de tempo médio e sequências perfeitas.',
   },
 ] as const;
 
 /**
- * Calcula o progresso real da Missão da Bicicleta com base em:
+ * Calcula o progresso real da Missão da Bicicleta por modalidade com base em:
  * - Rodadas concluídas (até 5 rodadas = 25%)
  * - Tabuadas do 2 ao 10 praticadas (até 9 = 15%)
  * - Evolução nos níveis 1..4 e maestria nos 7s (até 60%)
  */
-export function calculateBicycleMission(
-  profile: UserProfile,
+export function calculateBicycleMissionForProgress(
+  progress: Pick<
+    ModalityProgressData,
+    'levelProgress' | 'totals' | 'unlockedAchievementIds'
+  >,
   factStats: readonly FactStatRecord[],
 ): BicycleMissionProgress {
-  const roundsPart = Math.min(profile.totals.completedRounds, 5) * 5; // 0..25
+  const roundsPart = Math.min(progress.totals.completedRounds, 5) * 5;
   const practicedTables = collectPracticedCategories(factStats).size;
-  const tablesPart = Math.round((Math.min(practicedTables, 9) / 9) * 15); // 0..15
+  const tablesPart = Math.round((Math.min(practicedTables, 9) / 9) * 15);
 
   const levelPartMap: Record<number, number> = {
     1: 0,
@@ -199,9 +259,9 @@ export function calculateBicycleMission(
     3: 30,
     4: 45,
   };
-  const levelPart = profile.levelProgress.level4Mastered
+  const levelPart = progress.levelProgress.level4Mastered
     ? 60
-    : (levelPartMap[profile.levelProgress.currentLevel] ?? 0);
+    : (levelPartMap[progress.levelProgress.currentLevel] ?? 0);
 
   const progressPercent = Math.min(100, roundsPart + tablesPart + levelPart);
 
@@ -217,6 +277,9 @@ export function calculateBicycleMission(
   }
 
   const stage = MISSION_STAGES[stageIndex];
+  const unlockedKnownCount = ACHIEVEMENTS.filter((entry) =>
+    progress.unlockedAchievementIds.includes(entry.id),
+  ).length;
 
   return {
     progressPercent,
@@ -224,7 +287,20 @@ export function calculateBicycleMission(
     stageTitle: stage.title,
     stageDescription: stage.description,
     nextMilestoneLabel: stage.nextMilestone,
-    unlockedAchievementsCount: profile.unlockedAchievementIds.length,
+    unlockedAchievementsCount: unlockedKnownCount,
     totalAchievementsCount: ACHIEVEMENTS.length,
   };
+}
+
+export function calculateBicycleMission(
+  profile: UserProfile,
+  factStats: readonly FactStatRecord[],
+  modality?: TrainingModality,
+): BicycleMissionProgress {
+  const targetModality = modality ?? profile.selectedModality;
+  const modalityData = profile.modalityProgress[targetModality];
+  const filteredStats = modalityData
+    ? factStats.filter((stat) => stat.modality === targetModality)
+    : factStats;
+  return calculateBicycleMissionForProgress(modalityData ?? profile, filteredStats);
 }

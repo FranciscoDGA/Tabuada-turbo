@@ -98,7 +98,6 @@ describe('Motor Definitivo de Cronômetro (timerEngine)', () => {
 
     timer.startQuestion('r1:5', 9_000);
     clock.advance(5_000);
-    // Timeout precoce sem force não pode disparar antes do deadline
     expect(timer.resolveTimeout('r1:5', false).accepted).toBe(false);
 
     clock.advance(4_000);
@@ -108,9 +107,51 @@ describe('Motor Definitivo de Cronômetro (timerEngine)', () => {
       responseTimeMs: 9_000,
     });
 
-    // Tentativa de resposta após timeout é travada
     expect(timer.resolveAnswer('r1:5').reason).toBe('locked');
     expect(timer.resolveTimeout('r1:5').accepted).toBe(false);
+  });
+
+  it('pausa, congela o tempo restante, bloqueia resposta/timeout e retoma com precisão', () => {
+    const clock = createMockClock(1000);
+    const timer = createQuestionTimer(clock);
+
+    timer.startQuestion('r1:2', 10_000);
+    clock.advance(3200);
+    expect(timer.getRemainingMs('r1:2')).toBe(6800);
+
+    const pauseRes = timer.pause('r1:2');
+    expect(pauseRes).toEqual({ paused: true, remainingMs: 6800 });
+    expect(timer.isPaused()).toBe(true);
+
+    // Tempo avança 1 minuto durante pausa: restante congela e resposta/timeout ficam bloqueados
+    clock.advance(60_000);
+    expect(timer.getRemainingMs('r1:2')).toBe(6800);
+    expect(timer.resolveAnswer('r1:2')).toEqual({
+      accepted: false,
+      reason: 'locked',
+      responseTimeMs: 0,
+      withinTimeLimit: false,
+    });
+    expect(timer.resolveTimeout('r1:2', true)).toEqual({
+      accepted: false,
+      responseTimeMs: 0,
+    });
+
+    const resumeRes = timer.resume('r1:2');
+    expect(resumeRes.resumed).toBe(true);
+    expect(resumeRes.remainingMs).toBe(6800);
+    expect(timer.isPaused()).toBe(false);
+
+    clock.advance(1800);
+    expect(timer.getRemainingMs('r1:2')).toBe(5000);
+
+    const answerRes = timer.resolveAnswer('r1:2');
+    expect(answerRes).toEqual({
+      accepted: true,
+      reason: 'ok',
+      responseTimeMs: 5000, // 3200ms + 1800ms (exclui totalmente os 60s de pausa)
+      withinTimeLimit: true,
+    });
   });
 
   it('invalida corretamente ao desmontar ou reiniciar pergunta', () => {
@@ -120,6 +161,7 @@ describe('Motor Definitivo de Cronômetro (timerEngine)', () => {
     timer.startQuestion('r1:0', 10_000);
     timer.invalidate();
 
+    expect(timer.isPaused()).toBe(false);
     expect(timer.getRemainingMs('r1:0')).toBe(0);
     expect(timer.resolveAnswer('r1:0').reason).toBe('locked');
   });

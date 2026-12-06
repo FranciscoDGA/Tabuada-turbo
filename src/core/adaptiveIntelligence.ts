@@ -1,8 +1,10 @@
+import { isValidModality } from './modalities';
 import type {
   FactMasteryStatus,
   FactStatRecord,
   QuestionOutcome,
   RecentFactAttempt,
+  TrainingModality,
 } from './types';
 
 export const RECENT_ATTEMPT_WINDOW = 10;
@@ -145,14 +147,16 @@ export function computeDifficultyMetrics(
 }
 
 /**
- * Calcula peso moderado para sorteio inteligente dentro das cotas equilibradas por tabuada.
+ * Calcula peso para sorteio inteligente dentro das cotas configuradas por modalidade,
+ * ajustando a atenção às contas com dificuldade sem abandonar as já dominadas.
  */
 export function computeAdaptiveWeight(
   stat: FactStatRecord | undefined,
   currentRoundNumber?: number,
+  modality: TrainingModality = 'normal',
 ): number {
   if (!stat || stat.attempts === 0) {
-    return 1.2;
+    return modality === 'normal' ? 1.2 : 1.25;
   }
 
   const normalized = normalizeFactStat(stat);
@@ -162,20 +166,53 @@ export function computeAdaptiveWeight(
       : 0;
   const spacedReviewBonus = Math.min(0.35, roundsSinceSeen * 0.08);
 
+  if (modality === 'hard') {
+    switch (normalized.masteryStatus) {
+      case 'mastered':
+        return Number((0.95 + spacedReviewBonus).toFixed(3));
+      case 'developing':
+        return Number(
+          Math.min(2.5, 1.55 + normalized.difficultyScore * 0.95 + spacedReviewBonus * 0.5).toFixed(
+            3,
+          ),
+        );
+      case 'needs_reinforcement':
+        return Number(Math.min(4.2, 2.6 + normalized.difficultyScore * 1.6).toFixed(3));
+    }
+  }
+
+  if (modality === 'intermediate') {
+    switch (normalized.masteryStatus) {
+      case 'mastered':
+        return Number((1.0 + spacedReviewBonus).toFixed(3));
+      case 'developing':
+        return Number(
+          Math.min(2.2, 1.45 + normalized.difficultyScore * 0.75 + spacedReviewBonus * 0.5).toFixed(
+            3,
+          ),
+        );
+      case 'needs_reinforcement':
+        return Number(Math.min(3.1, 2.0 + normalized.difficultyScore * 1.1).toFixed(3));
+    }
+  }
+
   switch (normalized.masteryStatus) {
     case 'mastered':
       return Number((1.0 + spacedReviewBonus).toFixed(3));
     case 'developing':
       return Number(
-        Math.min(1.85, 1.35 + normalized.difficultyScore * 0.5 + spacedReviewBonus * 0.5).toFixed(3),
+        Math.min(1.85, 1.35 + normalized.difficultyScore * 0.5 + spacedReviewBonus * 0.5).toFixed(
+          3,
+        ),
       );
     case 'needs_reinforcement':
-      return Number(Math.min(3.1, 2.0 + normalized.difficultyScore * 1.1).toFixed(3));
+      return Number(Math.min(2.6, 1.85 + normalized.difficultyScore * 0.75).toFixed(3));
   }
 }
 
 /**
- * Normaliza registros antigos do Prompt 02 que não possuíam os campos novos de inteligência.
+ * Normaliza registros antigos do Prompt 02 ou anteriores à introdução das modalidades,
+ * sem inventar modalidade original para dados legados.
  */
 export function normalizeFactStat(
   raw: Omit<
@@ -186,6 +223,7 @@ export function normalizeFactStat(
     | 'lastResponseTimeMs'
     | 'difficultyFrequency'
     | 'masteryStatus'
+    | 'modality'
   > &
     Partial<
       Pick<
@@ -196,6 +234,7 @@ export function normalizeFactStat(
         | 'lastResponseTimeMs'
         | 'difficultyFrequency'
         | 'masteryStatus'
+        | 'modality'
       >
     >,
 ): FactStatRecord {
@@ -221,6 +260,7 @@ export function normalizeFactStat(
   return {
     id: raw.id,
     moduleId: raw.moduleId,
+    modality: isValidModality(raw.modality) ? raw.modality : null,
     factKey: raw.factKey,
     categoryKey: raw.categoryKey,
     prompt: raw.prompt,

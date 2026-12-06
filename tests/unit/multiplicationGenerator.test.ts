@@ -182,4 +182,101 @@ describe('Módulo de Multiplicação - Geração e Alternativas', () => {
     expect(hardAppearances).toBeGreaterThan(easyAppearances);
     expect(easyAppearances).toBeGreaterThan(10);
   });
+
+  it('configura um único motor para Normal, Intermediário e Difícil cobrindo do 2 ao 10', () => {
+    const hardStat: FactStatRecord = {
+      id: 'multiplication:hard:7x8',
+      moduleId: 'multiplication',
+      modality: 'hard',
+      factKey: '7x8',
+      categoryKey: 'table_7',
+      prompt: '7 × 8',
+      attempts: 8,
+      correctCount: 2,
+      wrongCount: 5,
+      timeoutCount: 1,
+      totalResponseTimeMs: 56_000,
+      avgResponseMs: 7000,
+      recentResults: [],
+      avgRecentResponseMs: 7000,
+      lastOutcome: 'wrong',
+      lastResponseTimeMs: 7000,
+      difficultyFrequency: 0.75,
+      difficultyScore: 0.9,
+      masteryStatus: 'needs_reinforcement',
+      lastSeenRoundNumber: 1,
+      updatedAt: Date.now(),
+    };
+
+    const masteredStat: FactStatRecord = {
+      id: 'multiplication:hard:2x3',
+      moduleId: 'multiplication',
+      modality: 'hard',
+      factKey: '2x3',
+      categoryKey: 'table_2',
+      prompt: '2 × 3',
+      attempts: 8,
+      correctCount: 8,
+      wrongCount: 0,
+      timeoutCount: 0,
+      totalResponseTimeMs: 9600,
+      avgResponseMs: 1200,
+      recentResults: [],
+      avgRecentResponseMs: 1200,
+      lastOutcome: 'correct',
+      lastResponseTimeMs: 1200,
+      difficultyFrequency: 0,
+      difficultyScore: 0,
+      masteryStatus: 'mastered',
+      lastSeenRoundNumber: 1,
+      updatedAt: Date.now(),
+    };
+
+    for (const modality of ['normal', 'intermediate', 'hard'] as const) {
+      const countsByTable = new Map<number, number>();
+      for (const table of MULTIPLICATION_TABLES) countsByTable.set(table, 0);
+
+      const questions = multiplicationModule.generateQuestions({
+        count: 30,
+        factStats: { '7x8': hardStat, '2x3': masteredStat },
+        modality,
+        rng: createSeededRng(2026),
+      });
+
+      expect(questions).toHaveLength(30);
+      for (let i = 0; i < questions.length; i++) {
+        const q = questions[i];
+        const a = Number(q.metadata.factorA);
+        countsByTable.set(a, (countsByTable.get(a) ?? 0) + 1);
+        expect(q.options).toHaveLength(4);
+        expect(new Set(q.options).size).toBe(4);
+        if (i > 0) {
+          expect(a).not.toBe(Number(questions[i - 1].metadata.factorA));
+        }
+      }
+
+      const minExpectedPerTable = modality === 'hard' ? 2 : 3;
+      for (const table of MULTIPLICATION_TABLES) {
+        expect(countsByTable.get(table) ?? 0).toBeGreaterThanOrEqual(minExpectedPerTable);
+      }
+    }
+
+    // No modo Difícil, fatos que precisam de reforço recebem foco ampliado sem eliminar fatos dominados
+    let hardModeReinforcementCount = 0;
+    let hardModeMasteredCount = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const qs = multiplicationModule.generateQuestions({
+        count: 30,
+        factStats: { '7x8': hardStat, '2x3': masteredStat },
+        modality: 'hard',
+        rng: createSeededRng(seed),
+      });
+      for (const q of qs) {
+        if (q.factKey === '7x8') hardModeReinforcementCount += 1;
+        if (q.factKey === '2x3') hardModeMasteredCount += 1;
+      }
+    }
+    expect(hardModeReinforcementCount).toBeGreaterThan(hardModeMasteredCount);
+    expect(hardModeMasteredCount).toBeGreaterThan(0);
+  });
 });

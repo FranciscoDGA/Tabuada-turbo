@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import { createSeededRng } from '../../src/core/rng';
@@ -9,7 +9,7 @@ import {
   getRounds,
   saveCompletedRound,
 } from '../../src/core/storage/repository';
-import type { AnswerRecord, LevelNumber } from '../../src/core/types';
+import type { AnswerRecord, LevelNumber, TrainingModality } from '../../src/core/types';
 import { RoundResultScreen } from '../../src/features/result/RoundResultScreen';
 import { multiplicationModule } from '../../src/modules/multiplication';
 
@@ -17,21 +17,26 @@ function buildMixedRoundAnswers(params: {
   roundId: string;
   seed: number;
   level: LevelNumber;
+  modality?: TrainingModality;
+  correctCount?: number;
 }): AnswerRecord[] {
+  const modality = params.modality ?? 'normal';
+  const correctCount = params.correctCount ?? 28;
   const qs = multiplicationModule.generateQuestions({
     count: 30,
     factStats: {},
+    modality,
     rng: createSeededRng(params.seed),
   });
 
   return qs.map((q, idx) => {
-    // 28 acertos, 1 erro de cálculo (índice 28), 1 tempo esgotado (índice 29)
-    if (idx === 28) {
+    if (idx >= correctCount && idx === 28 && correctCount === 28) {
       const wrongOpt = q.options.find((o) => o !== q.correctAnswer) ?? q.correctAnswer + 1;
       return {
         id: `${params.roundId}:a:${idx}`,
         roundId: params.roundId,
         moduleId: 'multiplication',
+        modality,
         level: params.level,
         questionIndex: idx,
         questionId: q.id,
@@ -49,11 +54,12 @@ function buildMixedRoundAnswers(params: {
       };
     }
 
-    if (idx === 29) {
+    if (idx >= correctCount) {
       return {
         id: `${params.roundId}:a:${idx}`,
         roundId: params.roundId,
         moduleId: 'multiplication',
+        modality,
         level: params.level,
         questionIndex: idx,
         questionId: q.id,
@@ -75,6 +81,7 @@ function buildMixedRoundAnswers(params: {
       id: `${params.roundId}:a:${idx}`,
       roundId: params.roundId,
       moduleId: 'multiplication',
+      modality,
       level: params.level,
       questionIndex: idx,
       questionId: q.id,
@@ -93,7 +100,7 @@ function buildMixedRoundAnswers(params: {
   });
 }
 
-describe('Telas de Resultado, Desempenho e Navegação', () => {
+describe('Telas de Resultado, Desempenho, Modalidades e Navegação', () => {
   afterEach(async () => {
     localStorage.clear();
     await closeDatabaseForTests();
@@ -105,10 +112,16 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
     });
   });
 
-  it('navega por todas as abas principais e exibe estado inicial honesto', async () => {
+  it('navega por todas as abas principais, abre orientação para fechar o app e exibe estado inicial honesto', async () => {
     render(<App initialView="home" />);
 
     expect(await screen.findByText(/Desafio dos 7 Segundos/i)).toBeInTheDocument();
+
+    // Abre modal honesto de orientação para fechar o aplicativo
+    fireEvent.click(screen.getAllByRole('button', { name: /Como fechar o/i })[0]);
+    expect(await screen.findByText('Como fechar o aplicativo')).toBeInTheDocument();
+    expect(screen.getByText(/não consegue encerrar a janela/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Entendi' }));
 
     const nav = screen.getByRole('navigation', { name: /Navegação principal/i });
     const navButtons = Array.from(nav.querySelectorAll('button'));
@@ -122,7 +135,7 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
     expect(await screen.findByText('Nenhuma rodada registrada ainda')).toBeInTheDocument();
 
     fireEvent.click(findNav('Conquistas'));
-    expect(await screen.findByText('Missão da Bicicleta')).toBeInTheDocument();
+    expect(await screen.findByText(/Missão da Bicicleta/i)).toBeInTheDocument();
     expect(
       screen.getByText(/não é um prêmio entregue pelo aplicativo/i),
     ).toBeInTheDocument();
@@ -132,16 +145,19 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
     expect(await screen.findByRole('button', { name: /Escolher Treinamento/i })).toBeInTheDocument();
   });
 
-  it('renderiza RoundResultScreen diferenciando erro de cálculo e tempo esgotado', async () => {
-    const profile = await getProfile();
+  it('renderiza RoundResultScreen reprovada (VOCÊ ESTÁ APRENDENDO!) com explicação exata e revisão de erros', async () => {
+    await getProfile();
     const answers = buildMixedRoundAnswers({
-      roundId: 'res-round-1',
+      roundId: 'res-round-fail',
       seed: 15,
       level: 1,
+      modality: 'normal',
+      correctCount: 28,
     });
     const rawSummary = calculateRoundSummary({
-      id: 'res-round-1',
+      id: 'res-round-fail',
       moduleId: 'multiplication',
+      modality: 'normal',
       roundNumber: 1,
       level: 1,
       timeLimitMs: 10_000,
@@ -152,6 +168,7 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
 
     const saved = await saveCompletedRound({
       moduleId: 'multiplication',
+      modality: 'normal',
       summary: rawSummary,
       answers,
     });
@@ -160,49 +177,119 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
       <RoundResultScreen
         summary={saved.summary}
         answers={answers}
-        profile={{ ...profile, levelProgress: saved.profile.levelProgress }}
+        profile={saved.profile}
         onPlayAgain={vi.fn()}
         onViewPerformance={vi.fn()}
         onGoHome={vi.fn()}
       />,
     );
 
+    expect(screen.getByText('VOCÊ ESTÁ APRENDENDO!')).toBeInTheDocument();
     expect(screen.getAllByText('28').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('93%')).toBeInTheDocument();
-    expect(screen.getByText('1,50s')).toBeInTheDocument(); // Melhor tempo
+    expect(screen.getByText('1,50s')).toBeInTheDocument();
     expect(screen.getByText(/28 seguidas/i)).toBeInTheDocument();
     expect(screen.getByText('Erro de cálculo')).toBeInTheDocument();
     expect(screen.getAllByText(/Tempo esgotado/i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/Falta 1 rodada elegível/i)).toBeInTheDocument();
-    expect(screen.getByText(/Conquistas Desbloqueadas!/i)).toBeInTheDocument();
+    expect(screen.getByText(/O que faltou para aprovar nesta rodada/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Nível 2 \(9s\)/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: /Tentar novamente/i })).toBeInTheDocument();
   });
 
-  it('exibe dados reais, gráfico de evolução e permite reiniciar progresso no Desempenho', async () => {
-    const answers1 = buildMixedRoundAnswers({ roundId: 'dash-1', seed: 1, level: 1 });
-    const summary1 = calculateRoundSummary({
-      id: 'dash-1',
+  it('renderiza RoundResultScreen aprovada com 30/30 no prazo (INCRÍVEL! VOCÊ CONSEGUIU!)', async () => {
+    await getProfile();
+    const answers = buildMixedRoundAnswers({
+      roundId: 'res-round-pass',
+      seed: 19,
+      level: 1,
+      modality: 'intermediate',
+      correctCount: 30,
+    });
+    const rawSummary = calculateRoundSummary({
+      id: 'res-round-pass',
       moduleId: 'multiplication',
+      modality: 'intermediate',
       roundNumber: 1,
       level: 1,
       timeLimitMs: 10_000,
-      answers: answers1,
+      answers,
       startedAt: 1000,
-      completedAt: 80_000,
+      completedAt: 65_000,
     });
-    await saveCompletedRound({ moduleId: 'multiplication', summary: summary1, answers: answers1 });
 
-    const answers2 = buildMixedRoundAnswers({ roundId: 'dash-2', seed: 2, level: 1 });
-    const summary2 = calculateRoundSummary({
-      id: 'dash-2',
+    const saved = await saveCompletedRound({
       moduleId: 'multiplication',
-      roundNumber: 2,
-      level: 1,
-      timeLimitMs: 10_000,
-      answers: answers2,
-      startedAt: 90_000,
-      completedAt: 170_000,
+      modality: 'intermediate',
+      summary: rawSummary,
+      answers,
     });
-    await saveCompletedRound({ moduleId: 'multiplication', summary: summary2, answers: answers2 });
+
+    render(
+      <RoundResultScreen
+        summary={saved.summary}
+        answers={answers}
+        profile={saved.profile}
+        onPlayAgain={vi.fn()}
+        onViewPerformance={vi.fn()}
+        onGoHome={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('INCRÍVEL! VOCÊ CONSEGUIU!')).toBeInTheDocument();
+    expect(screen.getByText('Modo Intermediário')).toBeInTheDocument();
+    expect(screen.getByText('Aprovada • 30/30 no prazo')).toBeInTheDocument();
+    expect(screen.getByText(/Conquistas Desbloqueadas!/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Rodada Perfeita/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('exibe dados reais separados por modalidade no Desempenho e permite reiniciar progresso', async () => {
+    const answers1 = buildMixedRoundAnswers({
+      roundId: 'dash-1',
+      seed: 1,
+      level: 1,
+      modality: 'normal',
+      correctCount: 28,
+    });
+    await saveCompletedRound({
+      moduleId: 'multiplication',
+      modality: 'normal',
+      summary: calculateRoundSummary({
+        id: 'dash-1',
+        moduleId: 'multiplication',
+        modality: 'normal',
+        roundNumber: 1,
+        level: 1,
+        timeLimitMs: 10_000,
+        answers: answers1,
+        startedAt: 1000,
+        completedAt: 80_000,
+      }),
+      answers: answers1,
+    });
+
+    const answers2 = buildMixedRoundAnswers({
+      roundId: 'dash-2',
+      seed: 2,
+      level: 1,
+      modality: 'normal',
+      correctCount: 28,
+    });
+    await saveCompletedRound({
+      moduleId: 'multiplication',
+      modality: 'normal',
+      summary: calculateRoundSummary({
+        id: 'dash-2',
+        moduleId: 'multiplication',
+        modality: 'normal',
+        roundNumber: 2,
+        level: 1,
+        timeLimitMs: 10_000,
+        answers: answers2,
+        startedAt: 90_000,
+        completedAt: 170_000,
+      }),
+      answers: answers2,
+    });
 
     render(<App initialView="home" />);
     await screen.findByRole('button', { name: /Escolher Treinamento/i });
@@ -225,7 +312,15 @@ describe('Telas de Resultado, Desempenho e Navegação', () => {
     expect(screen.getByText('Tab. 2')).toBeInTheDocument();
     expect(screen.getByText('Tab. 10')).toBeInTheDocument();
 
-    // Reiniciar todo o progresso com confirmação dupla
+    // Trocar aba para Difícil no Desempenho mostra histórico vazio separado
+    const tabsGroup = screen.getByRole('group', { name: 'Selecionar modalidade' });
+    fireEvent.click(within(tabsGroup).getByRole('button', { name: /Difícil/i }));
+    expect(await screen.findByText('Nenhuma rodada registrada ainda')).toBeInTheDocument();
+
+    // Volta para Normal e reinicia todo o progresso
+    fireEvent.click(within(tabsGroup).getByRole('button', { name: /Normal/i }));
+    expect(await screen.findByText('Últimas Rodadas (2)')).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: /Reiniciar todo o progresso/i }));
     expect(await screen.findByText('Apagar todo o progresso?')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Apagar tudo/i }));

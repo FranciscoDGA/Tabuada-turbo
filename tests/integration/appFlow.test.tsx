@@ -16,7 +16,7 @@ describe('Fluxo Principal da Interface - Tabuada Turbo', () => {
     });
   });
 
-  it('navega da landing page para o dashboard, inicia multiplicação e exibe feedback imediato', async () => {
+  it('navega da landing page ao dashboard, alterna modalidades, exibe desafio pré-rodada e joga multiplicação', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -33,7 +33,15 @@ describe('Fluxo Principal da Interface - Tabuada Turbo', () => {
     expect(screen.getByText('Multiplicação')).toBeInTheDocument();
     expect(screen.getAllByText('Em breve').length).toBe(5);
 
-    await user.click(screen.getByRole('button', { name: /Iniciar Treinamento/i }));
+    // Verifica todas as 3 modalidades disponíveis e alterna para Intermediário
+    const interBtn = screen.getByRole('button', { name: /Intermediário/i });
+    await user.click(interBtn);
+    expect(
+      screen.getByText(/Seu desafio: 30 perguntas, 30 acertos e todas dentro do tempo/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Conquista em foco')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Iniciar Treinamento \(Intermediário\)/i }));
 
     const skipBtn = await screen.findByRole('button', { name: /Começar agora/i });
     await user.click(skipBtn);
@@ -41,6 +49,9 @@ describe('Fluxo Principal da Interface - Tabuada Turbo', () => {
     await waitFor(() => {
       expect(screen.getByText('1 / 30')).toBeInTheDocument();
     });
+
+    expect(screen.getByText(/Acertos: 0\/30/i)).toBeInTheDocument();
+    expect(screen.getByText(/Respire, pense e responda!/i)).toBeInTheDocument();
 
     const optionButtons = screen
       .getByLabelText('Alternativas de resposta')

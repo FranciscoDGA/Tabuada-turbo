@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomNav, type NavTab } from './components/ui/BottomNav';
+import { getUpcomingAchievementForLevel } from './core/achievements';
 import { soundEngine } from './core/audio/soundEngine';
-import { getLevelConfig } from './core/levels';
+import { getLevelConfig, getNextLevelTargetLabel } from './core/levels';
+import { getModalityProgress, isValidModality } from './core/modalities';
 import { calculateRoundSummary } from './core/scoring';
 import {
   clearActiveRoundMarker,
@@ -16,6 +18,7 @@ import {
   requestPersistentStorage,
   resetProgress,
   saveCompletedRound,
+  updateSelectedModality,
   updateSettings,
 } from './core/storage/repository';
 import type {
@@ -25,6 +28,7 @@ import type {
   MathModuleDefinition,
   MathModuleId,
   RoundSummary,
+  TrainingModality,
   TrainingQuestion,
   UserProfile,
 } from './core/types';
@@ -47,9 +51,12 @@ export interface AppProps {
 interface ActivePlayData {
   roundId: string;
   module: MathModuleDefinition;
+  modality: TrainingModality;
   level: LevelNumber;
   timeLimitMs: number;
   questions: TrainingQuestion[];
+  nextAchievementTitle?: string;
+  nextLevelLabel?: string;
 }
 
 interface CompletedRoundView {
@@ -59,6 +66,7 @@ interface CompletedRoundView {
 
 interface PendingSaveData {
   moduleId: MathModuleId;
+  modality: TrainingModality;
   summary: RoundSummary;
   answers: readonly AnswerRecord[];
   errorMessage: string;
@@ -120,6 +128,7 @@ export function App({ initialView }: AppProps = {}) {
   const [interruptedNotice, setInterruptedNotice] = useState<string | null>(null);
 
   const savingRoundIdRef = useRef<string | null>(null);
+  const modalityReqIdRef = useRef<number>(0);
   const activePlayRef = useRef<ActivePlayData | null>(activePlay);
   useEffect(() => {
     activePlayRef.current = activePlay;
@@ -176,6 +185,7 @@ export function App({ initialView }: AppProps = {}) {
           recordInterruptionDiagnostic({
             reason: 'page_unload',
             moduleId: interruptedMarker.moduleId,
+            modality: interruptedMarker.modality ?? null,
             level: interruptedMarker.level,
             questionIndex: interruptedMarker.questionIndex,
           });
@@ -211,6 +221,7 @@ export function App({ initialView }: AppProps = {}) {
         recordInterruptionDiagnostic({
           reason: 'navigation',
           moduleId: currentPlay.module.id,
+          modality: currentPlay.modality,
           level: currentPlay.level,
           questionIndex: 0,
         });
@@ -245,8 +256,37 @@ export function App({ initialView }: AppProps = {}) {
     setView('landing');
   }, []);
 
+  const handleSelectModality = useCallback(
+    async (modality: TrainingModality) => {
+      const requestId = ++modalityReqIdRef.current;
+      setProfile((prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const selectedData = prev.modalityProgress[modality];
+        return {
+          ...prev,
+          selectedModality: modality,
+          ...(prev.schemaVersion >= 2
+            ? {
+                levelProgress: selectedData.levelProgress,
+                records: selectedData.records,
+                totals: selectedData.totals,
+                unlockedAchievementIds: selectedData.unlockedAchievementIds,
+              }
+            : {}),
+        };
+      });
+      const updated = await updateSelectedModality(modality);
+      if (modalityReqIdRef.current === requestId) {
+        setProfile(updated);
+      }
+    },
+    [],
+  );
+
   const handleStartModule = useCallback(
-    async (moduleId: MathModuleId) => {
+    async (moduleId: MathModuleId, modalityOverride?: TrainingModality) => {
       if (!profile) {
         return;
       }
@@ -257,23 +297,40 @@ export function App({ initialView }: AppProps = {}) {
 
       soundEngine.unlock();
 
-      const statsMap = await getFactStatsMap(mod.id);
+      const modality = modalityOverride ?? profile.selectedModality;
+      let currentProfile = profile;
+      if (modality !== profile.selectedModality) {
+        currentProfile = await updateSelectedModality(modality);
+        setProfile(currentProfile);
+      }
+
+      const statsMap = await getFactStatsMap(mod.id, modality);
       const questions = mod.generateQuestions({
         count: mod.questionsPerRound,
         factStats: statsMap,
+        modality,
       });
 
-      const level = profile.levelProgress.currentLevel;
+      const modProgress = getModalityProgress(currentProfile, modality);
+      const level = modProgress.levelProgress.currentLevel;
       const levelConfig = getLevelConfig(level);
+      const upcomingAch = getUpcomingAchievementForLevel(
+        modProgress.levelProgress,
+        modProgress.unlockedAchievementIds,
+      );
+      const nextLevelLabel = getNextLevelTargetLabel(modProgress.levelProgress);
 
       setInterruptedNotice(null);
       setPendingSave(null);
       setActivePlay({
         roundId: createRoundId(),
         module: mod,
+        modality,
         level,
         timeLimitMs: levelConfig.timeLimitMs,
         questions,
+        nextAchievementTitle: upcomingAch?.title,
+        nextLevelLabel,
       });
       setView('play');
     },
@@ -281,7 +338,12 @@ export function App({ initialView }: AppProps = {}) {
   );
 
   const persistRoundAndShowResult = useCallback(
-    async (moduleId: MathModuleId, rawSummary: RoundSummary, answers: readonly AnswerRecord[]) => {
+    async (
+      moduleId: MathModuleId,
+      modality: TrainingModality,
+      rawSummary: RoundSummary,
+      answers: readonly AnswerRecord[],
+    ) => {
       if (savingRoundIdRef.current === rawSummary.id) {
         return;
       }
@@ -290,6 +352,7 @@ export function App({ initialView }: AppProps = {}) {
       try {
         const saved = await saveCompletedRound({
           moduleId,
+          modality,
           summary: rawSummary,
           answers,
         });
@@ -317,6 +380,7 @@ export function App({ initialView }: AppProps = {}) {
           err instanceof Error ? err.message : 'Erro inesperado ao salvar a rodada.';
         setPendingSave({
           moduleId,
+          modality,
           summary: rawSummary,
           answers,
           errorMessage: msg,
@@ -334,10 +398,12 @@ export function App({ initialView }: AppProps = {}) {
         return;
       }
 
+      const modProgress = getModalityProgress(profile, activePlay.modality);
       const rawSummary = calculateRoundSummary({
         id: activePlay.roundId,
         moduleId: activePlay.module.id,
-        roundNumber: profile.totals.completedRounds + 1,
+        modality: activePlay.modality,
+        roundNumber: modProgress.totals.completedRounds + 1,
         level: activePlay.level,
         timeLimitMs: activePlay.timeLimitMs,
         answers,
@@ -345,7 +411,12 @@ export function App({ initialView }: AppProps = {}) {
         completedAt,
       });
 
-      await persistRoundAndShowResult(activePlay.module.id, rawSummary, answers);
+      await persistRoundAndShowResult(
+        activePlay.module.id,
+        activePlay.modality,
+        rawSummary,
+        answers,
+      );
     },
     [activePlay, persistRoundAndShowResult, profile],
   );
@@ -425,6 +496,7 @@ export function App({ initialView }: AppProps = {}) {
             onClick={() =>
               void persistRoundAndShowResult(
                 pendingSave.moduleId,
+                pendingSave.modality,
                 pendingSave.summary,
                 pendingSave.answers,
               )
@@ -460,6 +532,8 @@ export function App({ initialView }: AppProps = {}) {
     view === 'performance' ||
     view === 'achievements';
 
+  const selectedModality = profile.selectedModality;
+
   return (
     <div className={rootClass}>
       {pwaStatus.updateAvailable && view !== 'play' && (
@@ -487,6 +561,8 @@ export function App({ initialView }: AppProps = {}) {
           profile={profile}
           factStats={factStats}
           pwaStatus={pwaStatus}
+          selectedModality={selectedModality}
+          onSelectModality={(mod) => void handleSelectModality(mod)}
           interruptedNotice={interruptedNotice}
           onDismissInterruptedNotice={() => setInterruptedNotice(null)}
           onStartSelection={() => setView('selection')}
@@ -499,7 +575,9 @@ export function App({ initialView }: AppProps = {}) {
       {view === 'selection' && (
         <TrainingSelectScreen
           profile={profile}
-          onStartModule={(moduleId) => void handleStartModule(moduleId)}
+          selectedModality={selectedModality}
+          onSelectModality={(mod) => void handleSelectModality(mod)}
+          onStartModule={(moduleId, mod) => void handleStartModule(moduleId, mod)}
           onBackHome={() => setView('home')}
         />
       )}
@@ -509,9 +587,12 @@ export function App({ initialView }: AppProps = {}) {
           key={activePlay.roundId}
           roundId={activePlay.roundId}
           module={activePlay.module}
+          modality={activePlay.modality}
           level={activePlay.level}
           timeLimitMs={activePlay.timeLimitMs}
           questions={activePlay.questions}
+          nextAchievementTitle={activePlay.nextAchievementTitle}
+          nextLevelLabel={activePlay.nextLevelLabel}
           soundEnabled={profile.settings.soundEnabled}
           reducedMotion={profile.settings.reducedMotion}
           onCompleteRound={(answers, startedAt, completedAt) =>
@@ -522,11 +603,21 @@ export function App({ initialView }: AppProps = {}) {
             setActivePlay(null);
             setView('selection');
           }}
-          onRestartAfterInterruption={() => {
-            const modId = activePlay.module.id;
+          onExitToLanding={() => {
             clearActiveRoundMarker();
             setActivePlay(null);
-            void handleStartModule(modId);
+            openLandingPage();
+          }}
+          onRestartRound={() => {
+            const { module: mod, modality } = activePlay;
+            clearActiveRoundMarker();
+            void handleStartModule(mod.id, modality);
+          }}
+          onRestartAfterInterruption={() => {
+            const { module: mod, modality } = activePlay;
+            clearActiveRoundMarker();
+            setActivePlay(null);
+            void handleStartModule(mod.id, modality);
           }}
         />
       )}
@@ -536,7 +627,12 @@ export function App({ initialView }: AppProps = {}) {
           summary={lastResult.summary}
           answers={lastResult.answers}
           profile={profile}
-          onPlayAgain={() => void handleStartModule(lastResult.summary.moduleId)}
+          onPlayAgain={() => {
+            const mod = isValidModality(lastResult.summary.modality)
+              ? lastResult.summary.modality
+              : selectedModality;
+            void handleStartModule(lastResult.summary.moduleId, mod);
+          }}
           onViewPerformance={() => setView('performance')}
           onGoHome={() => setView('home')}
         />
@@ -547,6 +643,8 @@ export function App({ initialView }: AppProps = {}) {
           profile={profile}
           rounds={rounds}
           factStats={factStats}
+          selectedModality={selectedModality}
+          onSelectModality={(mod) => void handleSelectModality(mod)}
           onToggleSound={() => void handleToggleSound()}
           onToggleReducedMotion={() => void handleToggleReducedMotion()}
           onResetProgress={() => void handleResetProgress()}
@@ -555,7 +653,12 @@ export function App({ initialView }: AppProps = {}) {
       )}
 
       {view === 'achievements' && (
-        <AchievementsScreen profile={profile} factStats={factStats} />
+        <AchievementsScreen
+          profile={profile}
+          factStats={factStats}
+          selectedModality={selectedModality}
+          onSelectModality={(mod) => void handleSelectModality(mod)}
+        />
       )}
 
       {showBottomNav && <BottomNav activeTab={view} onNavigate={(tab) => setView(tab)} />}

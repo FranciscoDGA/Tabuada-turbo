@@ -4,6 +4,7 @@ import {
   Clock,
   Flame,
   History,
+  Power,
   Trash2,
   TrendingUp,
   Trophy,
@@ -13,14 +14,22 @@ import {
 import { useMemo, useState } from 'react';
 import { ActionButton } from '../../components/ui/ActionButton';
 import { Card } from '../../components/ui/Card';
+import { CloseAppModal } from '../../components/ui/CloseAppModal';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { LevelBadge } from '../../components/ui/LevelBadge';
+import { ModalitySelector } from '../../components/ui/ModalitySelector';
 import { getMasteryLabel } from '../../core/adaptiveIntelligence';
 import { TRAINING_LEVELS } from '../../core/levels';
+import {
+  formatModalityLabel,
+  getModalityConfig,
+  getModalityProgress,
+} from '../../core/modalities';
 import type {
   FactStatRecord,
   QuestionOutcome,
   RoundSummary,
+  TrainingModality,
   UserProfile,
 } from '../../core/types';
 import { MULTIPLICATION_TABLES } from '../../modules/multiplication/generator';
@@ -29,6 +38,8 @@ export interface PerformanceScreenProps {
   profile: UserProfile;
   rounds: readonly RoundSummary[];
   factStats: readonly FactStatRecord[];
+  selectedModality?: TrainingModality;
+  onSelectModality?: (modality: TrainingModality) => void;
   onToggleSound: () => void;
   onToggleReducedMotion: () => void;
   onResetProgress: () => void;
@@ -75,12 +86,35 @@ export function PerformanceScreen({
   profile,
   rounds,
   factStats,
+  selectedModality = profile.selectedModality,
+  onSelectModality,
   onToggleSound,
   onToggleReducedMotion,
   onResetProgress,
   onStartTraining,
 }: PerformanceScreenProps) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+
+  const modalityConfig = getModalityConfig(selectedModality);
+  const modalityData = getModalityProgress(profile, selectedModality);
+  const { records, levelProgress } = modalityData;
+  const { settings } = profile;
+
+  const modalityRounds = useMemo(
+    () => rounds.filter((round) => round.modality === selectedModality),
+    [rounds, selectedModality],
+  );
+
+  const legacyRounds = useMemo(
+    () => rounds.filter((round) => round.modality === null || round.modality === undefined),
+    [rounds],
+  );
+
+  const modalityStats = useMemo(
+    () => factStats.filter((stat) => stat.modality === selectedModality),
+    [factStats, selectedModality],
+  );
 
   const tableSummaries = useMemo<TableSummary[]>(() => {
     return MULTIPLICATION_TABLES.map((table) => {
@@ -89,7 +123,7 @@ export function PerformanceScreen({
       let weightedMs = 0;
       let timedAttempts = 0;
 
-      for (const stat of factStats) {
+      for (const stat of modalityStats) {
         const [aStr, bStr] = stat.factKey.split('x');
         const a = Number(aStr);
         const b = Number(bStr);
@@ -112,14 +146,14 @@ export function PerformanceScreen({
         avgResponseMs: timedAttempts > 0 ? Math.round(weightedMs / timedAttempts) : null,
       };
     });
-  }, [factStats]);
+  }, [modalityStats]);
 
   const masteryCounts = useMemo(() => {
     let mastered = 0;
     let developing = 0;
     let needsReinforcement = 0;
 
-    for (const stat of factStats) {
+    for (const stat of modalityStats) {
       if (stat.attempts === 0) continue;
       if (stat.masteryStatus === 'mastered') mastered += 1;
       else if (stat.masteryStatus === 'needs_reinforcement') needsReinforcement += 1;
@@ -127,10 +161,10 @@ export function PerformanceScreen({
     }
 
     return { mastered, developing, needsReinforcement };
-  }, [factStats]);
+  }, [modalityStats]);
 
   const reinforcementFacts = useMemo(() => {
-    return factStats
+    return modalityStats
       .filter(
         (stat) =>
           stat.attempts > 0 &&
@@ -140,13 +174,11 @@ export function PerformanceScreen({
       )
       .sort((a, b) => b.difficultyScore - a.difficultyScore)
       .slice(0, 6);
-  }, [factStats]);
+  }, [modalityStats]);
 
   const evolutionRounds = useMemo(() => {
-    return rounds.slice(0, 10).reverse();
-  }, [rounds]);
-
-  const { records, levelProgress, settings } = profile;
+    return modalityRounds.slice(0, 10).reverse();
+  }, [modalityRounds]);
 
   return (
     <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-4 pb-24 pt-4 safe-pt">
@@ -154,20 +186,29 @@ export function PerformanceScreen({
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900">Desempenho</h1>
           <p className="text-sm font-bold text-slate-500">
-            Dados reais das suas rodadas salvas neste aparelho
+            Histórico e estatísticas do modo {modalityConfig.name}
           </p>
         </div>
         <LevelBadge level={levelProgress.currentLevel} compact />
       </header>
 
-      {rounds.length === 0 ? (
+      {onSelectModality && (
+        <ModalitySelector
+          profile={profile}
+          selectedModality={selectedModality}
+          onSelectModality={onSelectModality}
+          variant="tabs"
+        />
+      )}
+
+      {modalityRounds.length === 0 ? (
         <Card tone="amber" className="text-center">
           <h2 className="font-display text-xl font-bold text-slate-900">
             Nenhuma rodada registrada ainda
           </h2>
           <p className="mt-1.5 text-sm font-semibold text-amber-900">
-            Complete sua primeira rodada de 30 multiplicações para acompanhar seu tempo, recordes
-            e tabuadas para reforçar!
+            Complete sua primeira rodada na modalidade {modalityConfig.name} para acompanhar seu
+            tempo, recordes e tabuadas para reforçar!
           </p>
           <div className="mt-4">
             <ActionButton variant="primary" size="lg" fullWidth onClick={onStartTraining}>
@@ -229,7 +270,8 @@ export function PerformanceScreen({
               </h2>
             </div>
             <p className="mt-1 text-xs font-bold text-slate-500">
-              Classificação automática por precisão e velocidade nas últimas tentativas
+              Classificação automática por precisão e velocidade na modalidade{' '}
+              {modalityConfig.name}
             </p>
             <div className="mt-3 grid grid-cols-3 gap-2 text-center">
               <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50 p-2.5">
@@ -263,7 +305,7 @@ export function PerformanceScreen({
                 </h2>
               </div>
               <p className="mt-0.5 text-xs font-bold text-slate-500">
-                Últimas {evolutionRounds.length} rodadas concluídas
+                Últimas {evolutionRounds.length} rodadas concluídas ({modalityConfig.name})
               </p>
               <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                 <svg
@@ -342,7 +384,7 @@ export function PerformanceScreen({
           {/* Evolução por Nível */}
           <Card>
             <h2 className="font-display text-lg font-bold text-slate-900">
-              Evolução por Nível
+              Evolução por Nível ({modalityConfig.name})
             </h2>
             <div className="mt-3 grid grid-cols-2 gap-2.5">
               {TRAINING_LEVELS.map((lvl) => {
@@ -470,11 +512,11 @@ export function PerformanceScreen({
             <div className="flex items-center gap-2">
               <History className="h-5 w-5 text-blue-600" />
               <h2 className="font-display text-lg font-bold text-slate-900">
-                Últimas Rodadas ({rounds.length})
+                Últimas Rodadas ({modalityRounds.length})
               </h2>
             </div>
             <div className="mt-3 flex flex-col gap-2">
-              {rounds.slice(0, 10).map((round) => (
+              {modalityRounds.slice(0, 10).map((round) => (
                 <div
                   key={round.id}
                   className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
@@ -504,6 +546,42 @@ export function PerformanceScreen({
             </div>
           </Card>
         </>
+      )}
+
+      {/* Registros antigos sem modalidade (compatibilidade fiel sem inventar origem) */}
+      {legacyRounds.length > 0 && (
+        <Card>
+          <div className="flex items-center gap-2">
+            <History className="h-5 w-5 text-slate-500" />
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Histórico anterior preservado ({legacyRounds.length})
+            </h2>
+          </div>
+          <p className="mt-1 text-xs font-semibold text-slate-600">
+            Estas rodadas foram salvas antes da divisão em modalidades e permanecem intactas neste
+            aparelho.
+          </p>
+          <div className="mt-2.5 flex flex-col gap-2">
+            {legacyRounds.slice(0, 5).map((round) => (
+              <div
+                key={round.id}
+                className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2"
+              >
+                <div>
+                  <span className="text-xs font-extrabold text-slate-700">
+                    {formatModalityLabel(round.modality)} • Rodada #{round.roundNumber}
+                  </span>
+                  <p className="text-[11px] font-bold text-slate-500">
+                    Nível {round.level} • Média {formatMs(round.avgEffectiveResponseMs)}
+                  </p>
+                </div>
+                <span className="font-display text-base font-bold text-slate-800">
+                  {round.correctCount}/{round.totalQuestions}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       {/* Ajustes do aparelho */}
@@ -556,6 +634,15 @@ export function PerformanceScreen({
 
           <button
             type="button"
+            onClick={() => setCloseModalOpen(true)}
+            className="touch-target flex items-center justify-center gap-2 rounded-2xl border-2 border-slate-200 bg-white px-4 py-3 text-sm font-extrabold text-slate-700 hover:bg-slate-50"
+          >
+            <Power className="h-4 w-4 text-slate-600" />
+            <span>Como fechar o aplicativo</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setConfirmResetOpen(true)}
             className="touch-target flex items-center justify-center gap-2 rounded-2xl border-2 border-rose-200 bg-rose-50 px-4 py-3 text-sm font-extrabold text-rose-700 hover:bg-rose-100"
           >
@@ -565,10 +652,12 @@ export function PerformanceScreen({
         </div>
       </Card>
 
+      <CloseAppModal open={closeModalOpen} onClose={() => setCloseModalOpen(false)} />
+
       <ConfirmModal
         open={confirmResetOpen}
         title="Apagar todo o progresso?"
-        description="Isso vai zerar todas as rodadas, recordes, conquistas e voltar para o Nível 1. Essa ação não pode ser desfeita."
+        description="Isso vai zerar todas as rodadas, recordes, conquistas de todas as modalidades e voltar para o Nível 1. Essa ação não pode ser desfeita."
         confirmLabel="Apagar tudo"
         cancelLabel="Cancelar"
         onConfirm={() => {

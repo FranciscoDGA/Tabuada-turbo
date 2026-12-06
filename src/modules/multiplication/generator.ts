@@ -4,6 +4,7 @@ import type {
   FactStatRecord,
   QuestionGenerationContext,
   Rng,
+  TrainingModality,
   TrainingQuestion,
 } from '../../core/types';
 import { generateMultiplicationOptions } from './distractors';
@@ -11,9 +12,36 @@ import { generateMultiplicationOptions } from './distractors';
 export const MULTIPLICATION_TABLES = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 export const MULTIPLICATION_QUESTIONS_PER_ROUND = 30;
 
-const MAX_PER_TABLE_IN_ROUND = 5;
 const MAX_SAME_CANONICAL_IN_ROUND = 2;
 const MIN_CANONICAL_SPACING = 5;
+
+interface ModalityGenerationProfile {
+  minQuotaPerTable: number;
+  maxPerTable: number;
+  agilePairBoost: number;
+  hardPairBoost: number;
+}
+
+const MODALITY_GENERATION_PROFILES: Record<TrainingModality, ModalityGenerationProfile> = {
+  normal: {
+    minQuotaPerTable: 3,
+    maxPerTable: 5,
+    agilePairBoost: 1.0,
+    hardPairBoost: 1.0,
+  },
+  intermediate: {
+    minQuotaPerTable: 3,
+    maxPerTable: 5,
+    agilePairBoost: 1.28,
+    hardPairBoost: 1.15,
+  },
+  hard: {
+    minQuotaPerTable: 2,
+    maxPerTable: 6,
+    agilePairBoost: 1.2,
+    hardPairBoost: 1.55,
+  },
+};
 
 interface FactCandidate {
   factorA: number;
@@ -36,13 +64,41 @@ export function formatMultiplicationCategoryLabel(categoryKey: string): string {
 }
 
 function getFactWeight(
+  factorA: number,
+  factorB: number,
   factKey: string,
   factStats: Record<string, FactStatRecord>,
+  modality: TrainingModality,
 ): number {
-  return computeAdaptiveWeight(factStats[factKey]);
+  const profile = MODALITY_GENERATION_PROFILES[modality];
+  let weight = computeAdaptiveWeight(factStats[factKey], undefined, modality);
+
+  const isAgileCombination =
+    factorA !== factorB &&
+    factorA >= 3 &&
+    factorA <= 9 &&
+    factorB >= 3 &&
+    factorB <= 9 &&
+    factorA !== 5 &&
+    factorB !== 5;
+
+  const isChallengingPair =
+    factorA >= 6 && factorA <= 9 && factorB >= 4 && factorB <= 9;
+
+  if (isAgileCombination) {
+    weight *= profile.agilePairBoost;
+  }
+  if (isChallengingPair) {
+    weight *= profile.hardPairBoost;
+  }
+
+  return Number(weight.toFixed(3));
 }
 
-function buildAllCandidates(factStats: Record<string, FactStatRecord>): FactCandidate[] {
+function buildAllCandidates(
+  factStats: Record<string, FactStatRecord>,
+  modality: TrainingModality,
+): FactCandidate[] {
   const list: FactCandidate[] = [];
   for (const factorA of MULTIPLICATION_TABLES) {
     for (const factorB of MULTIPLICATION_TABLES) {
@@ -53,7 +109,7 @@ function buildAllCandidates(factStats: Record<string, FactStatRecord>): FactCand
         factKey,
         categoryKey: `table_${factorA}`,
         product: factorA * factorB,
-        weight: getFactWeight(factKey, factStats),
+        weight: getFactWeight(factorA, factorB, factKey, factStats, modality),
       });
     }
   }
@@ -135,13 +191,15 @@ export function generateMultiplicationQuestions(
   context: QuestionGenerationContext,
 ): TrainingQuestion[] {
   const { count, factStats } = context;
+  const modality: TrainingModality = context.modality ?? 'normal';
+  const profile = MODALITY_GENERATION_PROFILES[modality];
   const rng = context.rng ?? defaultRng;
 
   if (count <= 0) {
     return [];
   }
 
-  const allCandidates = buildAllCandidates(factStats);
+  const allCandidates = buildAllCandidates(factStats, modality);
   const selected: FactCandidate[] = [];
   const selectedOrderedKeys = new Set<string>();
   const canonicalCount = new Map<string, number>();
@@ -154,8 +212,11 @@ export function generateMultiplicationQuestions(
     tableCount.set(cand.factorA, (tableCount.get(cand.factorA) ?? 0) + 1);
   };
 
-  // Passo 1: cota base garantida para equilibrar todas as tabuadas (2..10)
-  const baseQuotaPerTable = Math.floor(count / MULTIPLICATION_TABLES.length);
+  // Passo 1: cota base garantida para equilibrar todas as tabuadas (2..10) conforme a modalidade
+  const baseQuotaPerTable = Math.min(
+    profile.minQuotaPerTable,
+    Math.floor(count / MULTIPLICATION_TABLES.length),
+  );
   const shuffledTables = shuffleArray(MULTIPLICATION_TABLES, rng);
 
   for (const table of shuffledTables) {
@@ -174,12 +235,12 @@ export function generateMultiplicationQuestions(
     }
   }
 
-  // Passo 2: slots restantes priorizam fatos com maior dificuldade, respeitando tetos
+  // Passo 2: slots restantes priorizam fatos conforme o perfil da modalidade e o adaptativo
   while (selected.length < count) {
     const remainingPool = allCandidates.filter(
       (cand) =>
         !selectedOrderedKeys.has(`${cand.factorA}x${cand.factorB}`) &&
-        (tableCount.get(cand.factorA) ?? 0) < MAX_PER_TABLE_IN_ROUND &&
+        (tableCount.get(cand.factorA) ?? 0) < profile.maxPerTable &&
         (canonicalCount.get(cand.factKey) ?? 0) < MAX_SAME_CANONICAL_IN_ROUND,
     );
 
