@@ -2,11 +2,13 @@ import {
   AlertTriangle,
   Award,
   Bike,
+  Compass,
   Flame,
   Home,
   Play,
   Power,
   Smartphone,
+  Sparkles,
   Trophy,
   Volume2,
   VolumeX,
@@ -25,24 +27,41 @@ import {
   calculateBicycleMissionForProgress,
   getUpcomingAchievementForLevel,
 } from '../../core/achievements';
+import type { LearningMapSnapshot } from '../../core/learningMap';
 import {
   TRAINING_LEVELS,
   getLevelConfig,
   getNextLevelTargetLabel,
 } from '../../core/levels';
 import { getModalityConfig, getModalityProgress } from '../../core/modalities';
-import type { FactStatRecord, TrainingModality, UserProfile } from '../../core/types';
+import {
+  identifyReinforcementTargets,
+  type ReinforcementTarget,
+} from '../../core/reinforcement';
+import type {
+  FactCoachMemoryRecord,
+  FactStatRecord,
+  InterventionLevel,
+  TrainingModality,
+  UserProfile,
+} from '../../core/types';
 import type { PwaStatus } from '../../pwa/pwaInfo';
 
 export interface HomeScreenProps {
   profile: UserProfile;
   factStats: readonly FactStatRecord[];
+  coachMemories?: readonly FactCoachMemoryRecord[];
+  learningMap?: LearningMapSnapshot;
   pwaStatus: PwaStatus;
   selectedModality: TrainingModality;
   onSelectModality: (modality: TrainingModality) => void;
   interruptedNotice?: string | null;
   onDismissInterruptedNotice?: () => void;
   onStartSelection: () => void;
+  onStartCoachIntervention?: (
+    targets: ReinforcementTarget[],
+    level?: InterventionLevel,
+  ) => void;
   onOpenAchievements: () => void;
   onToggleSound: () => void;
   onOpenLanding?: () => void;
@@ -51,12 +70,15 @@ export interface HomeScreenProps {
 export function HomeScreen({
   profile,
   factStats,
+  coachMemories = [],
+  learningMap,
   pwaStatus,
   selectedModality,
   onSelectModality,
   interruptedNotice = null,
   onDismissInterruptedNotice,
   onStartSelection,
+  onStartCoachIntervention,
   onOpenAchievements,
   onToggleSound,
   onOpenLanding,
@@ -67,8 +89,19 @@ export function HomeScreen({
   const modalityConfig = getModalityConfig(selectedModality);
   const modalityData = getModalityProgress(profile, selectedModality);
   const modalityFactStats = factStats.filter((stat) => stat.modality === selectedModality);
+  const modalityMemories = coachMemories.filter((mem) => mem.modality === selectedModality);
   const { levelProgress, records, totals, unlockedAchievementIds } = modalityData;
   const { settings } = profile;
+
+  const primaryCoachStep = learningMap?.nextRecommendations[0] ?? null;
+  const coachTargets =
+    learningMap && learningMap.needsReinforcementFacts.length > 0
+      ? identifyReinforcementTargets({
+          factStats: modalityFactStats,
+          coachMemories: modalityMemories,
+          maxTargets: 4,
+        })
+      : [];
 
   const currentConfig = getLevelConfig(levelProgress.currentLevel);
   const mission = calculateBicycleMissionForProgress(modalityData, modalityFactStats);
@@ -247,6 +280,48 @@ export function HomeScreen({
         <Play className="h-6 w-6" fill="currentColor" />
         <span>Escolher Treinamento</span>
       </ActionButton>
+
+      {/* Orientação breve do Treinador Matemático */}
+      {primaryCoachStep &&
+        (primaryCoachStep.actionKind === 'intervention' ||
+          primaryCoachStep.actionKind === 'pause') && (
+          <Card tone="purple" className="py-3.5">
+            <div className="flex items-start gap-2.5">
+              <Compass className="mt-0.5 h-5 w-5 shrink-0 text-[#8B5CF6]" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#6D28D9]">
+                  Treinador Matemático
+                </p>
+                <p className="font-display text-base font-bold text-slate-900">
+                  {primaryCoachStep.title}
+                </p>
+                <p className="mt-0.5 text-xs font-semibold text-slate-700">
+                  {primaryCoachStep.description}
+                </p>
+                {primaryCoachStep.actionKind === 'intervention' &&
+                  coachTargets.length > 0 &&
+                  onStartCoachIntervention && (
+                    <div className="mt-2.5">
+                      <ActionButton
+                        variant="primary"
+                        size="md"
+                        fullWidth
+                        onClick={() =>
+                          onStartCoachIntervention(
+                            coachTargets,
+                            primaryCoachStep.interventionLevel,
+                          )
+                        }
+                      >
+                        <Sparkles className="h-4 w-4" />
+                        <span>Praticar com o treinador</span>
+                      </ActionButton>
+                    </div>
+                  )}
+              </div>
+            </div>
+          </Card>
+        )}
 
       {/* Missão da Bicicleta */}
       <button

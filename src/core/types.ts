@@ -132,10 +132,43 @@ export interface AnswerRecord {
   answeredAt: number;
 }
 
+export type ActivityOrigin = 'free_training' | 'family' | 'school';
+
+export type InterventionLevel = 1 | 2 | 3;
+
+export interface PrerequisiteCheckSummary {
+  checked: boolean;
+  groupingPassed: boolean;
+  additionPassed: boolean;
+  repeatedAdditionPassed: boolean;
+  gapDetected: boolean;
+}
+
+export interface FactCoachMemoryRecord {
+  id: string;
+  moduleId: MathModuleId;
+  modality: TrainingModality;
+  factKey: string;
+  interventionsCount: number;
+  level1Count: number;
+  level2Count: number;
+  level3Count: number;
+  strategiesTried: string[];
+  verificationAttempts: number;
+  verificationPasses: number;
+  consecutiveVerificationPasses: number;
+  lastInterventionLevel: InterventionLevel | null;
+  lastVerificationPassed: boolean | null;
+  lastPrerequisiteCheck: PrerequisiteCheckSummary | null;
+  distinctSessionDays: string[];
+  updatedAt: number;
+}
+
 export interface RoundSummary {
   id: string;
   moduleId: MathModuleId;
   modality?: TrainingModality | null;
+  activityOrigin?: ActivityOrigin;
   roundNumber: number;
   level: LevelNumber;
   timeLimitMs: number;
@@ -220,11 +253,31 @@ export interface UserSettings {
   reducedMotion: boolean;
 }
 
+export interface ReinforcementSessionRecord {
+  id: string;
+  moduleId: MathModuleId;
+  modality: TrainingModality;
+  sourceRoundId: string | null;
+  interventionLevel?: InterventionLevel;
+  strategiesUsed?: string[];
+  prerequisiteCheck?: PrerequisiteCheckSummary | null;
+  activityOrigin?: ActivityOrigin;
+  targetFactKeys: string[];
+  practiceTotal: number;
+  practiceCorrect: number;
+  verificationTotal: number;
+  verificationCorrect: number;
+  verifiedFactKeys: string[];
+  stillNeedsAttentionFactKeys: string[];
+  completedAt: number;
+}
+
 export interface UserProfile {
   id: 'default';
   schemaVersion: number;
   selectedModality: TrainingModality;
   modalityProgress: Record<TrainingModality, ModalityProgressData>;
+  legacyPreserved?: ModalityProgressData;
   levelProgress: LevelProgressState;
   records: PersonalRecords;
   totals: ModalityTotals;

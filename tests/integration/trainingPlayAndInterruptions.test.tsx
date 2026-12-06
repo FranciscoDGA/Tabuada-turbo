@@ -416,4 +416,85 @@ describe('Fluxo de Treinamento, Pausa, Reinício, Concentração, Saída e Inter
     expect(hardRounds).toHaveLength(1);
     expect(hardRounds[0].id).toBe('prev-hard-round');
   });
+
+  it('congela avanço do feedback ao abrir modal de confirmação e retoma ao cancelar', () => {
+    vi.useFakeTimers();
+    const clock = createControlledClock(0);
+    const questions = multiplicationModule.generateQuestions({
+      count: 30,
+      factStats: {},
+      rng: createSeededRng(51),
+    });
+
+    render(
+      <TrainingPlayScreen
+        roundId="round-feedback-modal"
+        module={multiplicationModule}
+        modality="normal"
+        level={1}
+        timeLimitMs={10_000}
+        questions={questions}
+        soundEnabled={false}
+        reducedMotion
+        clock={clock}
+        onCompleteRound={vi.fn()}
+        onAbortRound={vi.fn()}
+        onRestartAfterInterruption={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(30);
+    });
+
+    const correctBtn = screen.getByRole('button', {
+      name: String(questions[0].correctAnswer),
+    });
+    act(() => {
+      clock.advance(1100);
+      fireEvent.click(correctBtn);
+    });
+
+    // Durante a janela de feedback, abre modal de Reiniciar
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reiniciar rodada' }));
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // Mesmo após 5 segundos, não avança para pergunta 2 atrás do modal
+    act(() => {
+      clock.advance(5000);
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText('1 / 30')).toBeInTheDocument();
+
+    // Cancela o modal -> avança com segurança para pergunta 2
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar treinando' }));
+      vi.advanceTimersByTime(300);
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('2 / 30')).toBeInTheDocument();
+  });
+
+  it('descarta rodada em andamento ao acionar Voltar do navegador (popstate)', async () => {
+    render(<App initialView="home" />);
+
+    await screen.findByRole('button', { name: /Escolher Treinamento/i });
+    fireEvent.click(screen.getByRole('button', { name: /Escolher Treinamento/i }));
+    await screen.findByText('Escolha seu Treino');
+    fireEvent.click(screen.getByRole('button', { name: /Iniciar Treinamento/i }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /Começar agora/i }));
+    await screen.findByText('1 / 30');
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    expect(
+      await screen.findByText(/A rodada foi encerrada ao voltar de página e descartada/i),
+    ).toBeInTheDocument();
+    expect(await getRounds('multiplication')).toHaveLength(0);
+  });
 });

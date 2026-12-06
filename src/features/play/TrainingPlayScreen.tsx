@@ -82,8 +82,8 @@ const FEEDBACK_DELAY_REVIEW_MS = 800;
 const POSITIVE_MESSAGES = [
   'Acertou!',
   'Mandou bem!',
-  'Muito rápido!',
   'Excelente!',
+  'Muito bem!',
 ] as const;
 
 export function TrainingPlayScreen({
@@ -144,6 +144,10 @@ export function TrainingPlayScreen({
   const completedRef = useRef<boolean>(false);
   const interruptedRef = useRef<boolean>(false);
   const pausedByModalRef = useRef<boolean>(false);
+  const pendingFeedbackAdvanceRef = useRef<{
+    nextSession: ActiveRoundSession;
+    isFinished: boolean;
+  } | null>(null);
 
   const getTimer = useCallback((): QuestionTimer => {
     if (!timerRef.current) {
@@ -230,6 +234,7 @@ export function TrainingPlayScreen({
       });
 
       pausedByModalRef.current = false;
+      pendingFeedbackAdvanceRef.current = null;
       setActiveModal('none');
       phaseRef.current = 'interrupted';
       setPhase('interrupted');
@@ -239,14 +244,18 @@ export function TrainingPlayScreen({
 
   const scheduleFeedbackAdvance = useCallback(
     (nextSession: ActiveRoundSession, isFinished: boolean, delayMs: number) => {
+      pendingFeedbackAdvanceRef.current = { nextSession, isFinished };
       const advance = () => {
         if (interruptedRef.current) {
+          pendingFeedbackAdvanceRef.current = null;
           return;
         }
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
           feedbackTimerRef.current = window.setTimeout(advance, 120);
           return;
         }
+        pendingFeedbackAdvanceRef.current = null;
+        feedbackTimerRef.current = null;
         if (isFinished) {
           if (!completedRef.current && !interruptedRef.current) {
             completedRef.current = true;
@@ -261,6 +270,9 @@ export function TrainingPlayScreen({
         setPhase('active');
       };
 
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
       feedbackTimerRef.current = window.setTimeout(advance, delayMs);
     },
     [onCompleteRound],
@@ -446,6 +458,10 @@ export function TrainingPlayScreen({
         pausedByModalRef.current = pausedNow;
       } else {
         pausedByModalRef.current = false;
+        if (phaseRef.current === 'feedback' && feedbackTimerRef.current !== null) {
+          window.clearTimeout(feedbackTimerRef.current);
+          feedbackTimerRef.current = null;
+        }
       }
       setActiveModal(targetModal);
     },
@@ -454,15 +470,23 @@ export function TrainingPlayScreen({
 
   const handleCancelConfirmModal = useCallback(() => {
     const shouldResume = pausedByModalRef.current;
+    const pendingFeedback = pendingFeedbackAdvanceRef.current;
     pausedByModalRef.current = false;
     setActiveModal('none');
     if (shouldResume) {
       handleResumeTraining();
+    } else if (phaseRef.current === 'feedback' && pendingFeedback) {
+      scheduleFeedbackAdvance(
+        pendingFeedback.nextSession,
+        pendingFeedback.isFinished,
+        250,
+      );
     }
-  }, [handleResumeTraining]);
+  }, [handleResumeTraining, scheduleFeedbackAdvance]);
 
   const handleConfirmExit = useCallback(() => {
     pausedByModalRef.current = false;
+    pendingFeedbackAdvanceRef.current = null;
     interruptedRef.current = true;
     getTimer().invalidate();
     getInterruptionTracker().reset();
@@ -494,6 +518,7 @@ export function TrainingPlayScreen({
 
   const handleConfirmRestart = useCallback(() => {
     pausedByModalRef.current = false;
+    pendingFeedbackAdvanceRef.current = null;
     interruptedRef.current = true;
     getTimer().invalidate();
     getInterruptionTracker().reset();
@@ -530,7 +555,7 @@ export function TrainingPlayScreen({
 
   // Contagem preparatória breve antes da 1ª pergunta
   useEffect(() => {
-    if (phase !== 'countdown') {
+    if (phase !== 'countdown' || activeModal !== 'none') {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -545,7 +570,7 @@ export function TrainingPlayScreen({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [phase, countdownValue]);
+  }, [phase, countdownValue, activeModal]);
 
   // Cronômetro monotônico definitivo por pergunta (inicia apenas após pintura visual
   // e preserva o tempo restante exato ao retomar de uma pausa)
@@ -941,6 +966,9 @@ export function TrainingPlayScreen({
               <p className="mt-1 text-xs font-bold text-slate-600">
                 Pergunta {displayedIndex} de {questions.length} preservada • Tempo restante:{' '}
                 <strong className="text-[#2457D6]">{remainingSeconds}s</strong>
+              </p>
+              <p className="mt-1 text-xs font-semibold text-emerald-700">
+                Descanse o quanto precisar — seu tempo está congelado.
               </p>
             </div>
             <ActionButton

@@ -1,32 +1,47 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdultSupportSummaryModal } from './components/ui/AdultSupportSummaryModal';
 import { BottomNav, type NavTab } from './components/ui/BottomNav';
 import { getUpcomingAchievementForLevel } from './core/achievements';
 import { soundEngine } from './core/audio/soundEngine';
+import { buildLearningMap } from './core/learningMap';
 import { getLevelConfig, getNextLevelTargetLabel } from './core/levels';
+import type { AdultSupportSummary } from './core/mathCoach';
 import { getModalityProgress, isValidModality } from './core/modalities';
+import {
+  createReinforcementPlan,
+  type ReinforcementPlan,
+  type ReinforcementTarget,
+} from './core/reinforcement';
 import { calculateRoundSummary } from './core/scoring';
 import {
   clearActiveRoundMarker,
+  getInterruptionDiagnostics,
   peekActiveRoundMarker,
   recordInterruptionDiagnostic,
 } from './core/storage/localPrefs';
 import {
+  getCoachMemory,
   getFactStats,
   getFactStatsMap,
   getProfile,
+  getReinforcementSessions,
   getRounds,
   requestPersistentStorage,
   resetProgress,
   saveCompletedRound,
+  saveReinforcementSession,
   updateSelectedModality,
   updateSettings,
 } from './core/storage/repository';
 import type {
   AnswerRecord,
+  FactCoachMemoryRecord,
   FactStatRecord,
+  InterventionLevel,
   LevelNumber,
   MathModuleDefinition,
   MathModuleId,
+  ReinforcementSessionRecord,
   RoundSummary,
   TrainingModality,
   TrainingQuestion,
@@ -37,12 +52,13 @@ import { HomeScreen } from './features/home/HomeScreen';
 import { LandingPage } from './features/landing/LandingPage';
 import { PerformanceScreen } from './features/performance/PerformanceScreen';
 import { TrainingPlayScreen } from './features/play/TrainingPlayScreen';
+import { ReinforcementScreen } from './features/reinforcement/ReinforcementScreen';
 import { RoundResultScreen } from './features/result/RoundResultScreen';
 import { TrainingSelectScreen } from './features/selection/TrainingSelectScreen';
 import { getMathModule } from './modules/registry';
 import { usePwaStatus } from './pwa/pwaInfo';
 
-export type AppView = 'landing' | NavTab | 'play' | 'result';
+export type AppView = 'landing' | NavTab | 'play' | 'result' | 'reinforcement';
 
 export interface AppProps {
   initialView?: AppView;
@@ -122,7 +138,17 @@ export function App({ initialView }: AppProps = {}) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [rounds, setRounds] = useState<RoundSummary[]>([]);
   const [factStats, setFactStats] = useState<FactStatRecord[]>([]);
+  const [reinforcementSessions, setReinforcementSessions] = useState<
+    ReinforcementSessionRecord[]
+  >([]);
+  const [coachMemories, setCoachMemories] = useState<FactCoachMemoryRecord[]>([]);
   const [activePlay, setActivePlay] = useState<ActivePlayData | null>(null);
+  const [activeReinforcement, setActiveReinforcement] = useState<ReinforcementPlan | null>(null);
+  const [reinforcementReturnView, setReinforcementReturnView] = useState<
+    'home' | 'result' | 'performance'
+  >('performance');
+  const [adultSummaryModalData, setAdultSummaryModalData] =
+    useState<AdultSupportSummary | null>(null);
   const [lastResult, setLastResult] = useState<CompletedRoundView | null>(null);
   const [pendingSave, setPendingSave] = useState<PendingSaveData | null>(null);
   const [interruptedNotice, setInterruptedNotice] = useState<string | null>(null);
@@ -142,22 +168,44 @@ export function App({ initialView }: AppProps = {}) {
   const pwaStatus = usePwaStatus();
 
   const fetchStoredData = useCallback(async () => {
-    const [loadedProfile, loadedRounds, loadedStats] = await Promise.all([
+    const [
+      loadedProfile,
+      loadedRounds,
+      loadedStats,
+      loadedReinforcements,
+      loadedCoachMemories,
+    ] = await Promise.all([
       getProfile(),
       getRounds('multiplication'),
       getFactStats('multiplication'),
+      getReinforcementSessions('multiplication'),
+      getCoachMemory('multiplication'),
     ]);
-    return { loadedProfile, loadedRounds, loadedStats };
+    return {
+      loadedProfile,
+      loadedRounds,
+      loadedStats,
+      loadedReinforcements,
+      loadedCoachMemories,
+    };
   }, []);
 
   const loadAppData = useCallback(async () => {
     setStorageError(null);
     setLoading(true);
     try {
-      const { loadedProfile, loadedRounds, loadedStats } = await fetchStoredData();
+      const {
+        loadedProfile,
+        loadedRounds,
+        loadedStats,
+        loadedReinforcements,
+        loadedCoachMemories,
+      } = await fetchStoredData();
       setProfile(loadedProfile);
       setRounds(loadedRounds);
       setFactStats(loadedStats);
+      setReinforcementSessions(loadedReinforcements);
+      setCoachMemories(loadedCoachMemories);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Erro ao abrir o armazenamento local.';
@@ -172,11 +220,20 @@ export function App({ initialView }: AppProps = {}) {
     const interruptedMarker = peekActiveRoundMarker();
 
     fetchStoredData()
-      .then(({ loadedProfile, loadedRounds, loadedStats }) => {
-        if (cancelled) return;
-        setProfile(loadedProfile);
-        setRounds(loadedRounds);
-        setFactStats(loadedStats);
+      .then(
+        ({
+          loadedProfile,
+          loadedRounds,
+          loadedStats,
+          loadedReinforcements,
+          loadedCoachMemories,
+        }) => {
+          if (cancelled) return;
+          setProfile(loadedProfile);
+          setRounds(loadedRounds);
+          setFactStats(loadedStats);
+          setReinforcementSessions(loadedReinforcements);
+          setCoachMemories(loadedCoachMemories);
         setStorageError(null);
         setLoading(false);
 
@@ -448,9 +505,129 @@ export function App({ initialView }: AppProps = {}) {
     setProfile(freshProfile);
     setRounds([]);
     setFactStats([]);
+    setReinforcementSessions([]);
+    setCoachMemories([]);
+    setActiveReinforcement(null);
+    setAdultSummaryModalData(null);
     setLastResult(null);
     setInterruptedNotice(null);
   }, []);
+
+  const handleStartReinforcement = useCallback(
+    (
+      targets: readonly ReinforcementTarget[],
+      modality: TrainingModality,
+      sourceRoundId: string | null,
+      returnTo: 'home' | 'result' | 'performance' = 'performance',
+      levelOverride?: InterventionLevel,
+    ) => {
+      if (targets.length === 0) {
+        return;
+      }
+      soundEngine.unlock();
+      const modalityMemories = coachMemories.filter((m) => m.modality === modality);
+      const plan = createReinforcementPlan({
+        targets,
+        modality,
+        sourceRoundId,
+        interventionLevel: levelOverride,
+        coachMemories: modalityMemories,
+      });
+      setReinforcementReturnView(returnTo);
+      setActiveReinforcement(plan);
+      setView('reinforcement');
+    },
+    [coachMemories],
+  );
+
+  const handleCompleteReinforcement = useCallback(
+    async (record: ReinforcementSessionRecord) => {
+      await saveReinforcementSession(record);
+      const [updatedSessions, updatedMemories] = await Promise.all([
+        getReinforcementSessions('multiplication'),
+        getCoachMemory('multiplication'),
+      ]);
+      setReinforcementSessions(updatedSessions);
+      setCoachMemories(updatedMemories);
+    },
+    [],
+  );
+
+  const currentModality = profile?.selectedModality ?? 'normal';
+  const interruptionDiagnostics = useMemo(() => {
+    void rounds;
+    void reinforcementSessions;
+    void view;
+    return getInterruptionDiagnostics();
+  }, [rounds, reinforcementSessions, view]);
+
+  const currentLearningMap = useMemo(
+    () =>
+      buildLearningMap({
+        modality: currentModality,
+        factStats,
+        coachMemories,
+        reinforcementSessions,
+        rounds,
+        interruptionDiagnostics,
+      }),
+    [
+      currentModality,
+      factStats,
+      coachMemories,
+      reinforcementSessions,
+      rounds,
+      interruptionDiagnostics,
+    ],
+  );
+
+  const activeReinforcementLearningMap = useMemo(() => {
+    if (!activeReinforcement) {
+      return null;
+    }
+    return buildLearningMap({
+      modality: activeReinforcement.modality,
+      factStats,
+      coachMemories,
+      reinforcementSessions,
+      rounds,
+      interruptionDiagnostics,
+    });
+  }, [
+    activeReinforcement,
+    factStats,
+    coachMemories,
+    reinforcementSessions,
+    rounds,
+    interruptionDiagnostics,
+  ]);
+
+  const resultModality =
+    lastResult && isValidModality(lastResult.summary.modality)
+      ? lastResult.summary.modality
+      : currentModality;
+
+  const resultLearningMap = useMemo(() => {
+    if (!lastResult) {
+      return null;
+    }
+    return buildLearningMap({
+      modality: resultModality,
+      factStats,
+      coachMemories,
+      reinforcementSessions,
+      rounds,
+      interruptionDiagnostics,
+    });
+  }, [
+    lastResult,
+    resultModality,
+    factStats,
+    coachMemories,
+    reinforcementSessions,
+    rounds,
+    interruptionDiagnostics,
+  ]);
 
   if (loading) {
     return (
@@ -536,7 +713,7 @@ export function App({ initialView }: AppProps = {}) {
 
   return (
     <div className={rootClass}>
-      {pwaStatus.updateAvailable && view !== 'play' && (
+      {pwaStatus.updateAvailable && view !== 'play' && view !== 'reinforcement' && (
         <div
           role="status"
           className="mx-auto flex max-w-lg items-center justify-between gap-2 bg-[#2457D6] px-4 py-2 text-xs font-extrabold text-white"
@@ -560,12 +737,17 @@ export function App({ initialView }: AppProps = {}) {
         <HomeScreen
           profile={profile}
           factStats={factStats}
+          coachMemories={coachMemories}
+          learningMap={currentLearningMap}
           pwaStatus={pwaStatus}
           selectedModality={selectedModality}
           onSelectModality={(mod) => void handleSelectModality(mod)}
           interruptedNotice={interruptedNotice}
           onDismissInterruptedNotice={() => setInterruptedNotice(null)}
           onStartSelection={() => setView('selection')}
+          onStartCoachIntervention={(targets, level) =>
+            handleStartReinforcement(targets, selectedModality, null, 'home', level)
+          }
           onOpenAchievements={() => setView('achievements')}
           onToggleSound={() => void handleToggleSound()}
           onOpenLanding={openLandingPage}
@@ -627,6 +809,27 @@ export function App({ initialView }: AppProps = {}) {
           summary={lastResult.summary}
           answers={lastResult.answers}
           profile={profile}
+          factStats={factStats}
+          coachMemories={coachMemories}
+          loadSignals={resultLearningMap?.loadSignals}
+          adultSupportNotice={resultLearningMap?.adultSupportNotice ?? null}
+          onStartReinforcement={(targets, level) => {
+            const mod = isValidModality(lastResult.summary.modality)
+              ? lastResult.summary.modality
+              : selectedModality;
+            handleStartReinforcement(
+              targets,
+              mod,
+              lastResult.summary.id,
+              'result',
+              level,
+            );
+          }}
+          onOpenAdultSummary={() => {
+            if (resultLearningMap?.adultSupportNotice) {
+              setAdultSummaryModalData(resultLearningMap.adultSupportNotice);
+            }
+          }}
           onPlayAgain={() => {
             const mod = isValidModality(lastResult.summary.modality)
               ? lastResult.summary.modality
@@ -638,13 +841,53 @@ export function App({ initialView }: AppProps = {}) {
         />
       )}
 
+      {view === 'reinforcement' && activeReinforcement && (
+        <ReinforcementScreen
+          key={activeReinforcement.id}
+          plan={activeReinforcement}
+          soundEnabled={profile.settings.soundEnabled}
+          adultSupportNotice={activeReinforcementLearningMap?.adultSupportNotice ?? null}
+          onOpenAdultSummary={() => {
+            if (activeReinforcementLearningMap?.adultSupportNotice) {
+              setAdultSummaryModalData(activeReinforcementLearningMap.adultSupportNotice);
+            }
+          }}
+          onCompleteSession={(record) => void handleCompleteReinforcement(record)}
+          onStartNewRound={() => {
+            const mod = activeReinforcement.modality;
+            setActiveReinforcement(null);
+            void handleStartModule('multiplication', mod);
+          }}
+          onExit={() => {
+            setActiveReinforcement(null);
+            if (reinforcementReturnView === 'result' && !lastResult) {
+              setView('home');
+            } else {
+              setView(reinforcementReturnView);
+            }
+          }}
+        />
+      )}
+
       {view === 'performance' && (
         <PerformanceScreen
           profile={profile}
           rounds={rounds}
           factStats={factStats}
+          reinforcementSessions={reinforcementSessions}
+          coachMemories={coachMemories}
+          interruptionDiagnostics={interruptionDiagnostics}
           selectedModality={selectedModality}
           onSelectModality={(mod) => void handleSelectModality(mod)}
+          onStartReinforcement={(targets, level) =>
+            handleStartReinforcement(
+              targets,
+              selectedModality,
+              null,
+              'performance',
+              level,
+            )
+          }
           onToggleSound={() => void handleToggleSound()}
           onToggleReducedMotion={() => void handleToggleReducedMotion()}
           onResetProgress={() => void handleResetProgress()}
@@ -662,6 +905,12 @@ export function App({ initialView }: AppProps = {}) {
       )}
 
       {showBottomNav && <BottomNav activeTab={view} onNavigate={(tab) => setView(tab)} />}
+
+      <AdultSupportSummaryModal
+        open={adultSummaryModalData !== null}
+        summary={adultSummaryModalData}
+        onClose={() => setAdultSummaryModalData(null)}
+      />
     </div>
   );
 }

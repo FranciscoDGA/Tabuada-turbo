@@ -31,7 +31,7 @@ describe('Landing Page e Transição para o Dashboard', () => {
       screen.getByText('Três modalidades com evolução independente'),
     ).toBeInTheDocument();
     expect(screen.getAllByText('Normal').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Intermediário').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Médio').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Difícil').length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByText('30 perguntas. 30 acertos. Todas dentro do tempo.'),
@@ -48,6 +48,16 @@ describe('Landing Page e Transição para o Dashboard', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Indicadores discretos de concentração')).toBeInTheDocument();
     expect(screen.getByText(/não diagnóstico científico/i)).toBeInTheDocument();
+
+    // Reforço direcionado e Treinador Matemático anunciados claramente sem promessas futuras falsas
+    expect(screen.getByText('Reforço direcionado e evolução')).toBeInTheDocument();
+    expect(screen.getByText('Reforço direcionado e adaptativo')).toBeInTheDocument();
+    expect(screen.getByText('Reforço direcionado com exemplos')).toBeInTheDocument();
+    expect(screen.getByText('Mapa de Aprendizagem e PWA offline')).toBeInTheDocument();
+    expect(fullText).not.toContain('Intermediário');
+    expect(fullText).not.toMatch(
+      /painel familiar|painel escolar|contas de professores|banco de dados compartilhado|inteligência artificial|assinatura|pagamento/i,
+    );
 
     // Seções estruturais e âncoras de navegação
     expect(screen.getByText('Como funciona o treinamento')).toBeInTheDocument();

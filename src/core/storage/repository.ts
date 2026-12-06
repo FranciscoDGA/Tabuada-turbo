@@ -9,10 +9,12 @@ import { isValidModality } from '../modalities';
 import { createEmptyRecords, updatePersonalRecords } from '../scoring';
 import type {
   AnswerRecord,
+  FactCoachMemoryRecord,
   FactStatRecord,
   LevelHistoryEntry,
   MathModuleId,
   ModalityProgressData,
+  ReinforcementSessionRecord,
   RoundSummary,
   TrainingModality,
   UserProfile,
@@ -33,6 +35,9 @@ import {
 } from './localPrefs';
 import {
   createEmptyModalityProgress,
+  isValidInterventionLevel,
+  normalizeFactCoachMemory,
+  normalizeReinforcementSession,
   normalizeRoundSummary,
   normalizeUserProfile,
   validateAnswerRecord,
@@ -68,7 +73,7 @@ export function createDefaultProfile(now: number = Date.now()): UserProfile {
 
   return {
     id: 'default',
-    schemaVersion: 2,
+    schemaVersion: 4,
     selectedModality: savedModality,
     modalityProgress,
     levelProgress: { ...activeProgress.levelProgress },
@@ -392,8 +397,11 @@ export async function saveCompletedRound(
 
   const finalProfile: UserProfile = {
     ...currentProfile,
-    schemaVersion: 2,
+    schemaVersion: 4,
     modalityProgress: nextModalityProgress,
+    ...(currentProfile.legacyPreserved
+      ? { legacyPreserved: currentProfile.legacyPreserved }
+      : {}),
     levelProgress: isSelectedModality
       ? finalModalityData.levelProgress
       : activeModalityData.levelProgress,
@@ -505,16 +513,158 @@ export async function getLevelHistory(
     .sort((a, b) => b.achievedAt - a.achievedAt);
 }
 
+function formatLocalSessionDay(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export async function saveReinforcementSession(
+  record: ReinforcementSessionRecord,
+): Promise<ReinforcementSessionRecord> {
+  if (!record.id || record.targetFactKeys.length === 0) {
+    throw new Error('Sessão de reforço inválida para gravação.');
+  }
+  const db = await getDatabase();
+  const tx = db.transaction(['reinforcementSessions', 'coachMemory'], 'readwrite');
+  const store = tx.objectStore('reinforcementSessions');
+  const coachStore = tx.objectStore('coachMemory');
+
+  const existing = await store.get(record.id);
+  const existingNormalized = existing ? normalizeReinforcementSession(existing) : null;
+  if (existingNormalized) {
+    await tx.done;
+    return existingNormalized;
+  }
+
+  const normalizedToSave: ReinforcementSessionRecord = {
+    ...record,
+    targetFactKeys: [...record.targetFactKeys],
+    verifiedFactKeys: [...record.verifiedFactKeys],
+    stillNeedsAttentionFactKeys: [...record.stillNeedsAttentionFactKeys],
+    ...(record.strategiesUsed ? { strategiesUsed: [...record.strategiesUsed] } : {}),
+  };
+
+  await store.put(normalizedToSave);
+
+  const interventionLevel = isValidInterventionLevel(record.interventionLevel)
+    ? record.interventionLevel
+    : 1;
+  const sessionDay = formatLocalSessionDay(record.completedAt || Date.now());
+  const verifiedSet = new Set(record.verifiedFactKeys);
+  const strategies = record.strategiesUsed ?? [];
+
+  for (const factKey of record.targetFactKeys) {
+    const memoryId = `${record.moduleId}:${record.modality}:${factKey}`;
+    const rawMemory = await coachStore.get(memoryId);
+    const prev = rawMemory ? normalizeFactCoachMemory(rawMemory) : null;
+    const passedThisTime = verifiedSet.has(factKey);
+
+    const strategySet = new Set(prev?.strategiesTried ?? []);
+    for (const strat of strategies) {
+      strategySet.add(strat);
+    }
+
+    const daySet = new Set(prev?.distinctSessionDays ?? []);
+    daySet.add(sessionDay);
+    const nextDays = Array.from(daySet).slice(-14);
+
+    const nextMemory: FactCoachMemoryRecord = {
+      id: memoryId,
+      moduleId: record.moduleId,
+      modality: record.modality,
+      factKey,
+      interventionsCount: (prev?.interventionsCount ?? 0) + 1,
+      level1Count: (prev?.level1Count ?? 0) + (interventionLevel === 1 ? 1 : 0),
+      level2Count: (prev?.level2Count ?? 0) + (interventionLevel === 2 ? 1 : 0),
+      level3Count: (prev?.level3Count ?? 0) + (interventionLevel === 3 ? 1 : 0),
+      strategiesTried: Array.from(strategySet),
+      verificationAttempts: (prev?.verificationAttempts ?? 0) + 1,
+      verificationPasses: (prev?.verificationPasses ?? 0) + (passedThisTime ? 1 : 0),
+      consecutiveVerificationPasses: passedThisTime
+        ? (prev?.consecutiveVerificationPasses ?? 0) + 1
+        : 0,
+      lastInterventionLevel: interventionLevel,
+      lastVerificationPassed: passedThisTime,
+      lastPrerequisiteCheck:
+        record.prerequisiteCheck !== undefined
+          ? record.prerequisiteCheck
+          : (prev?.lastPrerequisiteCheck ?? null),
+      distinctSessionDays: nextDays,
+      updatedAt: record.completedAt || Date.now(),
+    };
+
+    await coachStore.put(nextMemory);
+  }
+
+  await tx.done;
+  return normalizedToSave;
+}
+
+export async function getCoachMemory(
+  moduleId: MathModuleId,
+  modalityFilter: ModalityQueryFilter = 'all',
+): Promise<FactCoachMemoryRecord[]> {
+  const db = await getDatabase();
+  const raw = await db.getAllFromIndex('coachMemory', 'by_moduleId', moduleId);
+  const normalized = raw
+    .map((item) => normalizeFactCoachMemory(item))
+    .filter((item): item is FactCoachMemoryRecord => item !== null);
+
+  if (modalityFilter === 'all') {
+    return normalized;
+  }
+  if (modalityFilter === 'legacy') {
+    return [];
+  }
+  return normalized.filter((item) => item.modality === modalityFilter);
+}
+
+export async function getReinforcementSessions(
+  moduleId: MathModuleId,
+  modalityFilter: ModalityQueryFilter = 'all',
+): Promise<ReinforcementSessionRecord[]> {
+  const db = await getDatabase();
+  const all = await db.getAllFromIndex('reinforcementSessions', 'by_completedAt');
+  return all
+    .map((item) => normalizeReinforcementSession(item))
+    .filter((entry): entry is ReinforcementSessionRecord => {
+      if (!entry || entry.moduleId !== moduleId) {
+        return false;
+      }
+      if (modalityFilter === 'all') {
+        return true;
+      }
+      if (modalityFilter === 'legacy') {
+        return false;
+      }
+      return entry.modality === modalityFilter;
+    })
+    .sort((a, b) => b.completedAt - a.completedAt);
+}
+
 export async function resetProgress(): Promise<UserProfile> {
   const db = await getDatabase();
   const tx = db.transaction(
-    ['profile', 'rounds', 'answers', 'factStats', 'levelHistory'],
+    [
+      'profile',
+      'rounds',
+      'answers',
+      'factStats',
+      'levelHistory',
+      'reinforcementSessions',
+      'coachMemory',
+    ],
     'readwrite',
   );
   await tx.objectStore('rounds').clear();
   await tx.objectStore('answers').clear();
   await tx.objectStore('factStats').clear();
   await tx.objectStore('levelHistory').clear();
+  await tx.objectStore('reinforcementSessions').clear();
+  await tx.objectStore('coachMemory').clear();
   const existingProfile = await tx.objectStore('profile').get('default');
   clearLocalProgress();
   const freshProfile: UserProfile = {

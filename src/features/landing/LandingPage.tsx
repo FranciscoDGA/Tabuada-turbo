@@ -43,7 +43,7 @@ const MODALITY_HIGHLIGHTS = [
   },
   {
     id: 'intermediate',
-    name: 'Intermediário',
+    name: 'Médio',
     badge: 'Agilidade e precisão',
     description:
       'Traz combinações variadas e maior frequência de multiplicações que exigem recuperação rápida sem alterar o cronômetro.',
@@ -68,7 +68,7 @@ const HOW_IT_WORKS_STEPS = [
     step: '1',
     title: 'Escolha a modalidade',
     description:
-      'Normal, Intermediário e Difícil já ficam liberados desde o início, com níveis, histórico e conquistas separados.',
+      'Normal, Médio e Difícil já ficam liberados desde o início, com níveis, histórico e conquistas separados.',
     color: 'bg-[#2457D6] text-white',
   },
   {
@@ -87,9 +87,9 @@ const HOW_IT_WORKS_STEPS = [
   },
   {
     step: '4',
-    title: 'Metas visíveis e revisão real',
+    title: 'Reforço direcionado e evolução',
     description:
-      'Saiba sua meta antes da rodada, acompanhe indicadores discretos de foco e reveja erros e tempos ao final.',
+      'Se não fechar 30/30, o Treinador Matemático escolhe entre 3 níveis de apoio — exemplos visuais, novas estratégias ou checagem da base — sem cronômetro.',
     color: 'bg-[#20B981] text-white',
   },
 ] as const;
@@ -118,9 +118,9 @@ const REAL_FEATURES = [
   },
   {
     icon: Brain,
-    title: 'Treinamento adaptativo inteligente',
+    title: 'Reforço direcionado e adaptativo',
     description:
-      'Classifica contas em Dominadas, Em desenvolvimento ou Para reforçar considerando precisão e velocidade.',
+      'O Treinador Matemático acompanha evidências reais em 3 níveis progressivos, troca de estratégia quando necessário e verifica a compreensão antes de avançar.',
     tone: 'bg-violet-50 text-[#8B5CF6]',
   },
   {
@@ -132,9 +132,9 @@ const REAL_FEATURES = [
   },
   {
     icon: BarChart3,
-    title: 'Estatísticas locais e PWA offline',
+    title: 'Mapa de Aprendizagem e PWA offline',
     description:
-      'Histórico, medalhas simbólicas, revisão de erros e funcionamento offline no Android sem anúncios ou cadastro.',
+      'Mapa por tabuada baseado em evidências reais, resumo objetivo para responsáveis quando necessário e funcionamento offline no Android sem anúncios.',
     tone: 'bg-emerald-50 text-[#20B981]',
   },
 ] as const;
@@ -206,7 +206,7 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
               <p className="mt-4 max-w-xl text-base font-semibold leading-relaxed text-slate-600 sm:text-lg">
                 Ferramenta de treinamento matemático para crianças de 8 a 10 anos desenvolverem
                 agilidade e precisão na multiplicação, escolhendo entre os modos Normal,
-                Intermediário e Difícil rumo ao Desafio dos 7 Segundos.
+                Médio e Difícil rumo ao Desafio dos 7 Segundos.
               </p>
 
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -470,18 +470,19 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                 <p className="mt-3 text-sm font-semibold leading-relaxed text-blue-100 sm:text-base">
                   Antes da rodada, a criança já vê a conquista e o próximo nível que poderá
                   desbloquear. Ao final, se atingir 30/30 no prazo, celebra o avanço; se errar ou
-                  faltar tempo, descobre exatamente o que faltou para tentar novamente.
+                  faltar tempo, descobre exatamente o que faltou e recebe um reforço direcionado.
                 </p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
                 <div className="rounded-2xl bg-white/15 p-4">
                   <p className="font-display text-lg font-bold text-[#FFC928]">
-                    Revisão imediata e justa
+                    Reforço direcionado com exemplos
                   </p>
                   <p className="mt-1 text-xs font-semibold leading-relaxed text-blue-50">
-                    Ao final de cada rodada, a criança revê erros de cálculo, tempos esgotados e
-                    tempo médio, sem apagar seu histórico ou sofrer punições.
+                    Com 3 níveis de intervenção sem cronômetro, a criança explora grupos visuais,
+                    novas estratégias de raciocínio e reconstrução da base, com pausa acolhedora
+                    sempre que precisar.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/15 p-4">
@@ -530,8 +531,8 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
                   Autonomia infantil
                 </h3>
                 <p className="mt-1.5 text-sm font-semibold leading-relaxed text-slate-600">
-                  Interface limpa com botões grandes, pausa explícita, zero anúncios e foco total na
-                  matemática para a criança estudar sozinha.
+                  Interface limpa com botões grandes, pausa explícita, resumo objetivo para
+                  orientar pais ou professor quando necessário e zero diagnóstico clínico.
                 </p>
               </div>
 
@@ -556,7 +557,7 @@ export function LandingPage({ pwaStatus, onEnterApp }: LandingPageProps) {
               Pronto para começar sua próxima rodada de 30 perguntas?
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-base font-semibold text-slate-600">
-              Escolha entre Normal, Intermediário ou Difícil no painel do Tabuada Turbo e evolua do
+              Escolha entre Normal, Médio ou Difícil no painel do Tabuada Turbo e evolua do
               Nível 1 (10s) até o Desafio dos 7 Segundos.
             </p>
             <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">

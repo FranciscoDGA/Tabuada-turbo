@@ -183,7 +183,7 @@ describe('Módulo de Multiplicação - Geração e Alternativas', () => {
     expect(easyAppearances).toBeGreaterThan(10);
   });
 
-  it('configura um único motor para Normal, Intermediário e Difícil cobrindo do 2 ao 10', () => {
+  it('configura um único motor para Normal, Médio e Difícil cobrindo do 2 ao 10', () => {
     const hardStat: FactStatRecord = {
       id: 'multiplication:hard:7x8',
       moduleId: 'multiplication',
@@ -278,5 +278,59 @@ describe('Módulo de Multiplicação - Geração e Alternativas', () => {
     }
     expect(hardModeReinforcementCount).toBeGreaterThan(hardModeMasteredCount);
     expect(hardModeMasteredCount).toBeGreaterThan(0);
+  });
+
+  it('oferece diferença pedagógica real entre Normal, Médio e Difícil usando o mesmo motor único', () => {
+    const isCoreChallenging = (a: number, b: number) =>
+      a >= 6 && a <= 9 && b >= 6 && b <= 9;
+
+    const countChallenging = (modality: 'normal' | 'intermediate' | 'hard') => {
+      let total = 0;
+      for (let seed = 1; seed <= 80; seed++) {
+        const qs = multiplicationModule.generateQuestions({
+          count: 30,
+          factStats: {},
+          modality,
+          rng: createSeededRng(seed),
+        });
+        for (const q of qs) {
+          const a = Number(q.metadata.factorA);
+          const b = Number(q.metadata.factorB);
+          if (isCoreChallenging(a, b)) {
+            total += 1;
+          }
+        }
+      }
+      return total;
+    };
+
+    const normalCount = countChallenging('normal');
+    const intermediateCount = countChallenging('intermediate');
+    const hardCount = countChallenging('hard');
+
+    expect(hardCount).toBeGreaterThan(normalCount);
+    expect(intermediateCount).toBeGreaterThanOrEqual(normalCount);
+
+    // No modo Difícil, os distratores priorizam até 3 vizinhos de tabuadas adjacentes (a±1)×b ou a×(b±1)
+    const rng = createSeededRng(999);
+    let threeAdjacentMatches = 0;
+    for (let i = 0; i < 60; i++) {
+      const a = 6 + (i % 4);
+      const b = 6 + (Math.floor(i / 4) % 4);
+      const adjacentSet = new Set([
+        (a - 1) * b,
+        (a + 1) * b,
+        a * (b - 1),
+        a * (b + 1),
+      ]);
+      const { options } = generateMultiplicationOptions(a, b, rng, undefined, 'hard');
+      expect(options).toHaveLength(4);
+      expect(new Set(options).size).toBe(4);
+      const adjCount = options.filter((opt) => adjacentSet.has(opt)).length;
+      if (adjCount === 3) {
+        threeAdjacentMatches += 1;
+      }
+    }
+    expect(threeAdjacentMatches).toBeGreaterThan(40);
   });
 });

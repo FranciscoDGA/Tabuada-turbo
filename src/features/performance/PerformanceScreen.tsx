@@ -5,6 +5,7 @@ import {
   Flame,
   History,
   Power,
+  Sparkles,
   Trash2,
   TrendingUp,
   Trophy,
@@ -13,21 +14,32 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ActionButton } from '../../components/ui/ActionButton';
+import { AdultSupportSummaryModal } from '../../components/ui/AdultSupportSummaryModal';
 import { Card } from '../../components/ui/Card';
 import { CloseAppModal } from '../../components/ui/CloseAppModal';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
+import { LearningMapCard } from '../../components/ui/LearningMapCard';
 import { LevelBadge } from '../../components/ui/LevelBadge';
 import { ModalitySelector } from '../../components/ui/ModalitySelector';
 import { getMasteryLabel } from '../../core/adaptiveIntelligence';
+import { buildLearningMap } from '../../core/learningMap';
 import { TRAINING_LEVELS } from '../../core/levels';
 import {
   formatModalityLabel,
   getModalityConfig,
   getModalityProgress,
 } from '../../core/modalities';
+import {
+  identifyReinforcementTargets,
+  type ReinforcementTarget,
+} from '../../core/reinforcement';
 import type {
+  FactCoachMemoryRecord,
   FactStatRecord,
+  InterruptionDiagnosticEntry,
+  InterventionLevel,
   QuestionOutcome,
+  ReinforcementSessionRecord,
   RoundSummary,
   TrainingModality,
   UserProfile,
@@ -38,8 +50,15 @@ export interface PerformanceScreenProps {
   profile: UserProfile;
   rounds: readonly RoundSummary[];
   factStats: readonly FactStatRecord[];
+  reinforcementSessions?: readonly ReinforcementSessionRecord[];
+  coachMemories?: readonly FactCoachMemoryRecord[];
+  interruptionDiagnostics?: readonly InterruptionDiagnosticEntry[];
   selectedModality?: TrainingModality;
   onSelectModality?: (modality: TrainingModality) => void;
+  onStartReinforcement?: (
+    targets: ReinforcementTarget[],
+    level?: InterventionLevel,
+  ) => void;
   onToggleSound: () => void;
   onToggleReducedMotion: () => void;
   onResetProgress: () => void;
@@ -86,8 +105,12 @@ export function PerformanceScreen({
   profile,
   rounds,
   factStats,
+  reinforcementSessions = [],
+  coachMemories = [],
+  interruptionDiagnostics = [],
   selectedModality = profile.selectedModality,
   onSelectModality,
+  onStartReinforcement,
   onToggleSound,
   onToggleReducedMotion,
   onResetProgress,
@@ -95,6 +118,7 @@ export function PerformanceScreen({
 }: PerformanceScreenProps) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [adultModalOpen, setAdultModalOpen] = useState(false);
 
   const modalityConfig = getModalityConfig(selectedModality);
   const modalityData = getModalityProgress(profile, selectedModality);
@@ -114,6 +138,46 @@ export function PerformanceScreen({
   const modalityStats = useMemo(
     () => factStats.filter((stat) => stat.modality === selectedModality),
     [factStats, selectedModality],
+  );
+
+  const modalityReinforcements = useMemo(
+    () => reinforcementSessions.filter((s) => s.modality === selectedModality),
+    [reinforcementSessions, selectedModality],
+  );
+
+  const modalityMemories = useMemo(
+    () => coachMemories.filter((m) => m.modality === selectedModality),
+    [coachMemories, selectedModality],
+  );
+
+  const learningMap = useMemo(
+    () =>
+      buildLearningMap({
+        modality: selectedModality,
+        factStats,
+        coachMemories,
+        reinforcementSessions,
+        rounds,
+        interruptionDiagnostics,
+      }),
+    [
+      selectedModality,
+      factStats,
+      coachMemories,
+      reinforcementSessions,
+      rounds,
+      interruptionDiagnostics,
+    ],
+  );
+
+  const reinforcementTargets = useMemo(
+    () =>
+      identifyReinforcementTargets({
+        factStats: modalityStats,
+        coachMemories: modalityMemories,
+        maxTargets: 4,
+      }),
+    [modalityStats, modalityMemories],
   );
 
   const tableSummaries = useMemo<TableSummary[]>(() => {
@@ -202,22 +266,38 @@ export function PerformanceScreen({
       )}
 
       {modalityRounds.length === 0 ? (
-        <Card tone="amber" className="text-center">
-          <h2 className="font-display text-xl font-bold text-slate-900">
-            Nenhuma rodada registrada ainda
-          </h2>
-          <p className="mt-1.5 text-sm font-semibold text-amber-900">
-            Complete sua primeira rodada na modalidade {modalityConfig.name} para acompanhar seu
-            tempo, recordes e tabuadas para reforçar!
-          </p>
-          <div className="mt-4">
-            <ActionButton variant="primary" size="lg" fullWidth onClick={onStartTraining}>
-              Começar primeira rodada
-            </ActionButton>
-          </div>
-        </Card>
+        <>
+          <Card tone="amber" className="text-center">
+            <h2 className="font-display text-xl font-bold text-slate-900">
+              Nenhuma rodada registrada ainda
+            </h2>
+            <p className="mt-1.5 text-sm font-semibold text-amber-900">
+              Complete sua primeira rodada na modalidade {modalityConfig.name} para acompanhar seu
+              tempo, recordes e tabuadas para reforçar!
+            </p>
+            <div className="mt-4">
+              <ActionButton variant="primary" size="lg" fullWidth onClick={onStartTraining}>
+                Começar primeira rodada
+              </ActionButton>
+            </div>
+          </Card>
+
+          {modalityReinforcements.length > 0 && (
+            <LearningMapCard
+              learningMap={learningMap}
+              onStartIntervention={onStartReinforcement}
+              onOpenAdultSummary={() => setAdultModalOpen(true)}
+            />
+          )}
+        </>
       ) : (
         <>
+          <LearningMapCard
+            learningMap={learningMap}
+            onStartIntervention={onStartReinforcement}
+            onOpenAdultSummary={() => setAdultModalOpen(true)}
+          />
+
           {/* Recordes Pessoais */}
           <div className="grid grid-cols-2 gap-2.5">
             <Card className="p-3.5">
@@ -458,52 +538,83 @@ export function PerformanceScreen({
 
           {/* Multiplicações para reforçar */}
           <Card>
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-amber-600" />
-              <h2 className="font-display text-lg font-bold text-slate-900">
-                Para Reforçar
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-5 w-5 text-amber-600" />
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Para Reforçar
+                </h2>
+              </div>
+              {modalityReinforcements.length > 0 && (
+                <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-extrabold text-violet-800">
+                  Reforços concluídos: {modalityReinforcements.length}
+                </span>
+              )}
             </div>
             {reinforcementFacts.length === 0 ? (
               <p className="mt-2 text-sm font-semibold text-emerald-700">
-                Ótimo! Nenhuma multiplicação crítica detectada até aqui.
+                Ótimo! Nenhuma multiplicação precisando de atenção especial até aqui.
               </p>
             ) : (
-              <div className="mt-3 flex flex-col gap-2">
-                {reinforcementFacts.map((stat) => {
-                  const acc = Math.round((stat.correctCount / stat.attempts) * 100);
-                  const badgeTone =
-                    stat.masteryStatus === 'needs_reinforcement'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-sky-100 text-sky-900';
+              <>
+                <div className="mt-3 flex flex-col gap-2">
+                  {reinforcementFacts.map((stat) => {
+                    const acc = Math.round((stat.correctCount / stat.attempts) * 100);
+                    const badgeTone =
+                      stat.masteryStatus === 'needs_reinforcement'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-sky-100 text-sky-900';
 
-                  return (
-                    <div
-                      key={stat.id}
-                      className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-display text-lg font-bold text-slate-900">
-                            {stat.prompt}
+                    return (
+                      <div
+                        key={stat.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="font-display text-lg font-bold text-slate-900">
+                              {stat.prompt}
+                            </p>
+                            <span className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${badgeTone}`}>
+                              {getMasteryLabel(stat.masteryStatus)}
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-slate-500">
+                            {stat.attempts} tentativas • Média{' '}
+                            {formatMs(stat.avgResponseMs > 0 ? stat.avgResponseMs : null)} •{' '}
+                            {formatLastOutcomeLabel(stat.lastOutcome)}
                           </p>
-                          <span className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${badgeTone}`}>
-                            {getMasteryLabel(stat.masteryStatus)}
-                          </span>
                         </div>
-                        <p className="text-xs font-bold text-slate-500">
-                          {stat.attempts} tentativas • Média{' '}
-                          {formatMs(stat.avgResponseMs > 0 ? stat.avgResponseMs : null)} •{' '}
-                          {formatLastOutcomeLabel(stat.lastOutcome)}
-                        </p>
+                        <span className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-display text-sm font-bold text-slate-800">
+                          {acc}%
+                        </span>
                       </div>
-                      <span className="rounded-xl bg-white px-2.5 py-1 font-display text-sm font-bold text-slate-800 border border-slate-200">
-                        {acc}%
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+                {onStartReinforcement && reinforcementTargets.length > 0 && (
+                  <div className="mt-3">
+                    <ActionButton
+                      variant="primary"
+                      size="md"
+                      fullWidth
+                      onClick={() => {
+                        const maxLvl = reinforcementTargets.reduce<InterventionLevel>(
+                          (max, item) =>
+                            (item.recommendedLevel ?? 1) > max
+                              ? (item.recommendedLevel ?? 1)
+                              : max,
+                          1,
+                        );
+                        onStartReinforcement(reinforcementTargets, maxLvl);
+                      }}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span>Fazer reforço direcionado</span>
+                    </ActionButton>
+                  </div>
+                )}
+              </>
             )}
           </Card>
 
@@ -653,6 +764,12 @@ export function PerformanceScreen({
       </Card>
 
       <CloseAppModal open={closeModalOpen} onClose={() => setCloseModalOpen(false)} />
+
+      <AdultSupportSummaryModal
+        open={adultModalOpen}
+        summary={learningMap.adultSupportNotice}
+        onClose={() => setAdultModalOpen(false)}
+      />
 
       <ConfirmModal
         open={confirmResetOpen}

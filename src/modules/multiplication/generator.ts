@@ -83,13 +83,19 @@ function getFactWeight(
     factorB !== 5;
 
   const isChallengingPair =
-    factorA >= 6 && factorA <= 9 && factorB >= 4 && factorB <= 9;
+    (factorA >= 6 && factorA <= 9 && factorB >= 4 && factorB <= 9) ||
+    (factorB >= 6 && factorB <= 9 && factorA >= 4 && factorA <= 9);
+  const isCoreHardPair =
+    factorA >= 6 && factorA <= 9 && factorB >= 6 && factorB <= 9;
 
   if (isAgileCombination) {
     weight *= profile.agilePairBoost;
   }
   if (isChallengingPair) {
     weight *= profile.hardPairBoost;
+  }
+  if (modality === 'hard' && isCoreHardPair) {
+    weight *= 1.35;
   }
 
   return Number(weight.toFixed(3));
@@ -271,6 +277,7 @@ export function generateMultiplicationQuestions(
       cand.factorB,
       rng,
       avoidIndex,
+      modality,
     );
 
     if (correctIndex === lastCorrectIndex) {

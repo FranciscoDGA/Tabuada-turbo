@@ -227,7 +227,7 @@ describe('Repositório Local IndexedDB, localStorage e Modalidades Independentes
     expect(await getRounds('multiplication')).toHaveLength(0);
   });
 
-  it('isola completamente progressão, histórico, estatísticas e conquistas entre Normal, Intermediário e Difícil', async () => {
+  it('isola completamente progressão, histórico, estatísticas e conquistas entre Normal, Médio e Difícil', async () => {
     await getProfile();
 
     // 2 rodadas 30/30 no modo Normal -> chega ao Nível 2 apenas no Normal
@@ -258,7 +258,7 @@ describe('Repositório Local IndexedDB, localStorage e Modalidades Independentes
       });
     }
 
-    // Troca para Intermediário e completa 1 rodada 30/30 (fica Nível 1 com 1/2)
+    // Troca para Médio e completa 1 rodada 30/30 (fica Nível 1 com 1/2)
     await updateSelectedModality('intermediate');
     const interAnswers = buildRoundAnswers({
       roundId: 'inter-1',

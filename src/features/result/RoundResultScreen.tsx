@@ -2,11 +2,14 @@ import {
   AlertCircle,
   Award,
   BarChart3,
+  BookOpen,
   CheckCircle2,
   Clock,
   Flame,
   Gauge,
+  HeartHandshake,
   Home,
+  Pause,
   Percent,
   RotateCcw,
   Sparkles,
@@ -28,17 +31,38 @@ import {
   getNextGoalDescription,
   getNextLevelTargetLabel,
 } from '../../core/levels';
+import type { AdultSupportSummary, LearningLoadAssessment } from '../../core/mathCoach';
 import {
   formatModalityLabel,
   getModalityProgress,
   isValidModality,
 } from '../../core/modalities';
-import type { AnswerRecord, RoundSummary, UserProfile } from '../../core/types';
+import {
+  identifyReinforcementTargets,
+  type ReinforcementTarget,
+} from '../../core/reinforcement';
+import type {
+  AnswerRecord,
+  FactCoachMemoryRecord,
+  FactStatRecord,
+  InterventionLevel,
+  RoundSummary,
+  UserProfile,
+} from '../../core/types';
 
 export interface RoundResultScreenProps {
   summary: RoundSummary;
   answers: readonly AnswerRecord[];
   profile: UserProfile;
+  factStats?: readonly FactStatRecord[];
+  coachMemories?: readonly FactCoachMemoryRecord[];
+  loadSignals?: LearningLoadAssessment;
+  adultSupportNotice?: AdultSupportSummary | null;
+  onStartReinforcement?: (
+    targets: ReinforcementTarget[],
+    level?: InterventionLevel,
+  ) => void;
+  onOpenAdultSummary?: () => void;
   onPlayAgain: () => void;
   onViewPerformance: () => void;
   onGoHome: () => void;
@@ -55,6 +79,12 @@ export function RoundResultScreen({
   summary,
   answers,
   profile,
+  factStats = [],
+  coachMemories = [],
+  loadSignals,
+  adultSupportNotice = null,
+  onStartReinforcement,
+  onOpenAdultSummary,
   onPlayAgain,
   onViewPerformance,
   onGoHome,
@@ -70,6 +100,8 @@ export function RoundResultScreen({
   const modalityData = getModalityProgress(profile, modality);
   const { levelProgress, unlockedAchievementIds } = modalityData;
   const modalityLabel = formatModalityLabel(summary.modality ?? modality);
+  const modalityFactStats = factStats.filter((stat) => stat.modality === modality);
+  const modalityMemories = coachMemories.filter((mem) => mem.modality === modality);
 
   const isRoundApproved =
     summary.qualifiedForPromotion ||
@@ -78,6 +110,21 @@ export function RoundResultScreen({
       summary.correctWithinTimeCount === 30 &&
       summary.wrongCount === 0 &&
       summary.timeoutCount === 0);
+
+  const reinforcementTargets = !isRoundApproved
+    ? identifyReinforcementTargets({
+        roundAnswers: answers,
+        factStats: modalityFactStats,
+        coachMemories: modalityMemories,
+        maxTargets: 4,
+      })
+    : [];
+
+  const recommendedLevel: InterventionLevel = reinforcementTargets.reduce<InterventionLevel>(
+    (maxLvl, item) =>
+      (item.recommendedLevel ?? 1) > maxLvl ? (item.recommendedLevel ?? 1) : maxLvl,
+    1,
+  );
 
   const missingRequirementText = getApprovalMissingRequirement(summary);
   const nextGoalText = getNextGoalDescription(levelProgress);
@@ -178,6 +225,94 @@ export function RoundResultScreen({
             </div>
           </div>
         </Card>
+      )}
+
+      {/* Reforço direcionado antes de repetir 30 perguntas */}
+      {!isRoundApproved && reinforcementTargets.length > 0 && (
+        <Card tone="purple">
+          <div className="flex items-start gap-2.5">
+            <BookOpen className="mt-0.5 h-5 w-5 shrink-0 text-[#8B5CF6]" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Reforço direcionado
+                </h2>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#6D28D9]">
+                  Nível {recommendedLevel}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs font-bold leading-relaxed text-slate-700">
+                {recommendedLevel === 3
+                  ? 'Vamos verificar agrupamentos e somas de apoio antes de retomar as multiplicações, sem cronômetro!'
+                  : recommendedLevel === 2
+                    ? 'Vamos explicar estas multiplicações por outro caminho e praticar em formatos variados!'
+                    : 'Antes de repetir 30 perguntas, vamos fortalecer as multiplicações que merecem mais atenção com exemplos, prática variada e verificação!'}
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {reinforcementTargets.map((target) => (
+                  <span
+                    key={target.factKey}
+                    className="rounded-xl border border-violet-200 bg-white px-2.5 py-1 font-display text-sm font-bold text-slate-900"
+                  >
+                    {target.prompt}
+                  </span>
+                ))}
+              </div>
+              {onStartReinforcement && (
+                <div className="mt-3">
+                  <ActionButton
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    onClick={() =>
+                      onStartReinforcement(reinforcementTargets, recommendedLevel)
+                    }
+                  >
+                    <Sparkles className="h-5 w-5" />
+                    <span>Fazer reforço direcionado</span>
+                  </ActionButton>
+                </div>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Aviso acolhedor de pausa/ritmo sem pressão quando indicado */}
+      {!isRoundApproved &&
+        loadSignals?.shouldReducePressure &&
+        loadSignals.supportiveMessage && (
+          <Card className="border-blue-200 bg-blue-50/70 py-3.5">
+            <div className="flex items-start gap-2.5">
+              <Pause className="mt-0.5 h-5 w-5 shrink-0 text-[#2457D6]" />
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Uma pausa também faz parte da aprendizagem.
+                </h2>
+                <p className="mt-0.5 text-xs font-bold text-slate-700">
+                  {loadSignals.supportiveMessage}
+                </p>
+                <div className="mt-2.5">
+                  <ActionButton variant="secondary" size="md" onClick={onGoHome}>
+                    <span>Fazer uma pausa</span>
+                  </ActionButton>
+                </div>
+              </div>
+            </div>
+          </Card>
+        )}
+
+      {/* Encaminhamento respeitoso a pais ou professor quando o limite for atingido */}
+      {adultSupportNotice && onOpenAdultSummary && (
+        <ActionButton
+          variant="secondary"
+          size="md"
+          fullWidth
+          onClick={onOpenAdultSummary}
+        >
+          <HeartHandshake className="h-4 w-4 text-[#8B5CF6]" />
+          <span>Resumo para pais ou professor</span>
+        </ActionButton>
       )}
 
       {/* Novos recordes pessoais */}

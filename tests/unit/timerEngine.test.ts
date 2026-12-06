@@ -165,4 +165,35 @@ describe('Motor Definitivo de Cronômetro (timerEngine)', () => {
     expect(timer.getRemainingMs('r1:0')).toBe(0);
     expect(timer.resolveAnswer('r1:0').reason).toBe('locked');
   });
+
+  it('suporta múltiplas pausas e retomadas na mesma pergunta acumulando apenas o tempo ativo', () => {
+    const clock = createMockClock(0);
+    const timer = createQuestionTimer(clock);
+
+    timer.startQuestion('r1:3', 8_000);
+    clock.advance(2_100);
+    const p1 = timer.pause('r1:3');
+    expect(p1).toEqual({ paused: true, remainingMs: 5_900 });
+
+    clock.advance(15_000);
+    expect(timer.getRemainingMs('r1:3')).toBe(5_900);
+    expect(timer.resume('r1:3').remainingMs).toBe(5_900);
+
+    clock.advance(1_400);
+    const p2 = timer.pause('r1:3');
+    expect(p2).toEqual({ paused: true, remainingMs: 4_500 });
+
+    clock.advance(45_000);
+    expect(timer.getRemainingMs('r1:3')).toBe(4_500);
+    expect(timer.resume('r1:3').remainingMs).toBe(4_500);
+
+    clock.advance(1_500);
+    const resolved = timer.resolveAnswer('r1:3');
+    expect(resolved).toEqual({
+      accepted: true,
+      reason: 'ok',
+      responseTimeMs: 5_000, // 2100 + 1400 + 1500 = 5000ms
+      withinTimeLimit: true,
+    });
+  });
 });

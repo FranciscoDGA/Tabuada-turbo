@@ -1,5 +1,5 @@
 import { defaultRng, shuffleArray } from '../../core/rng';
-import type { Rng } from '../../core/types';
+import type { Rng, TrainingModality } from '../../core/types';
 
 export interface GeneratedOptionsResult {
   options: [number, number, number, number];
@@ -9,7 +9,7 @@ export interface GeneratedOptionsResult {
 /**
  * Gera 4 alternativas inteiras positivas e distintas para factorA × factorB:
  * - 1 resposta correta
- * - até 2 distratores de tabuadas adjacentes (ex.: (a±1)×b, a×(b±1))
+ * - até 2 distratores de tabuadas adjacentes (ou até 3 no modo Difícil)
  * - 1+ distrator próximo (C±1, C±2, C±10 ou vizinhos)
  * - embaralhamento via Fisher-Yates evitando repetição excessiva da mesma posição.
  */
@@ -18,9 +18,11 @@ export function generateMultiplicationOptions(
   factorB: number,
   rng: Rng = defaultRng,
   avoidPositionIndex?: number,
+  modality: TrainingModality = 'normal',
 ): GeneratedOptionsResult {
   const correctAnswer = factorA * factorB;
   const chosen = new Set<number>([correctAnswer]);
+  const maxAdjacentTarget = modality === 'hard' ? 4 : 3;
 
   const adjacentCandidates = shuffleArray(
     [
@@ -33,7 +35,7 @@ export function generateMultiplicationOptions(
   );
 
   for (const candidate of adjacentCandidates) {
-    if (chosen.size >= 3) {
+    if (chosen.size >= maxAdjacentTarget) {
       break;
     }
     chosen.add(candidate);

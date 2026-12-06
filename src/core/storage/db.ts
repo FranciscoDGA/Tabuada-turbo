@@ -1,16 +1,18 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   AnswerRecord,
+  FactCoachMemoryRecord,
   FactStatRecord,
   LevelHistoryEntry,
   MathModuleId,
+  ReinforcementSessionRecord,
   RoundSummary,
   TrainingModality,
   UserProfile,
 } from '../types';
 
 export const DB_NAME = 'tabuada_turbo_db';
-export const DB_VERSION = 2;
+export const DB_VERSION = 4;
 
 export interface TabuadaTurboDBSchema extends DBSchema {
   profile: {
@@ -50,6 +52,24 @@ export interface TabuadaTurboDBSchema extends DBSchema {
     indexes: {
       by_achievedAt: number;
       by_modality: TrainingModality;
+    };
+  };
+  reinforcementSessions: {
+    key: string;
+    value: ReinforcementSessionRecord;
+    indexes: {
+      by_completedAt: number;
+      by_modality: TrainingModality;
+      by_sourceRoundId: string;
+    };
+  };
+  coachMemory: {
+    key: string;
+    value: FactCoachMemoryRecord;
+    indexes: {
+      by_moduleId: MathModuleId;
+      by_modality: TrainingModality;
+      by_updatedAt: number;
     };
   };
 }
@@ -104,6 +124,24 @@ export function getDatabase(): Promise<IDBPDatabase<TabuadaTurboDBSchema>> {
           if (!levelStore.indexNames.contains('by_modality')) {
             levelStore.createIndex('by_modality', 'modality');
           }
+        }
+
+        if (!db.objectStoreNames.contains('reinforcementSessions')) {
+          const reinfStore = db.createObjectStore('reinforcementSessions', {
+            keyPath: 'id',
+          });
+          reinfStore.createIndex('by_completedAt', 'completedAt');
+          reinfStore.createIndex('by_modality', 'modality');
+          reinfStore.createIndex('by_sourceRoundId', 'sourceRoundId');
+        }
+
+        if (!db.objectStoreNames.contains('coachMemory')) {
+          const coachStore = db.createObjectStore('coachMemory', {
+            keyPath: 'id',
+          });
+          coachStore.createIndex('by_moduleId', 'moduleId');
+          coachStore.createIndex('by_modality', 'modality');
+          coachStore.createIndex('by_updatedAt', 'updatedAt');
         }
       },
       terminated() {

@@ -23,8 +23,8 @@ export const TRAINING_MODALITIES: readonly ModalityConfig[] = [
   },
   {
     id: 'intermediate',
-    name: 'Intermediário',
-    shortLabel: 'Intermediário',
+    name: 'Médio',
+    shortLabel: 'Médio',
     goal: 'Desenvolver agilidade e precisão.',
     description:
       'Maior variedade de combinações e frequência ampliada de contas que exigem recuperação rápida.',

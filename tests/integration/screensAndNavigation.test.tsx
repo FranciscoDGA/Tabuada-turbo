@@ -143,6 +143,13 @@ describe('Telas de Resultado, Desempenho, Modalidades e Navegação', () => {
 
     fireEvent.click(findNav('Início'));
     expect(await screen.findByRole('button', { name: /Escolher Treinamento/i })).toBeInTheDocument();
+
+    // Navega do painel de volta para a Landing Page
+    fireEvent.click(screen.getByRole('button', { name: /Voltar para a página inicial/i }));
+    expect(
+      await screen.findByText('30 perguntas. 30 acertos. Todas dentro do tempo.'),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
   });
 
   it('renderiza RoundResultScreen reprovada (VOCÊ ESTÁ APRENDENDO!) com explicação exata e revisão de erros', async () => {
@@ -236,7 +243,7 @@ describe('Telas de Resultado, Desempenho, Modalidades e Navegação', () => {
     );
 
     expect(screen.getByText('INCRÍVEL! VOCÊ CONSEGUIU!')).toBeInTheDocument();
-    expect(screen.getByText('Modo Intermediário')).toBeInTheDocument();
+    expect(screen.getByText('Modo Médio')).toBeInTheDocument();
     expect(screen.getByText('Aprovada • 30/30 no prazo')).toBeInTheDocument();
     expect(screen.getByText(/Conquistas Desbloqueadas!/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Rodada Perfeita/i).length).toBeGreaterThanOrEqual(1);

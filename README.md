@@ -6,7 +6,7 @@ Aplicativo web educacional instalável (PWA) projetado prioritariamente para sma
 
 ## 1. Apresentação do Tabuada Turbo
 
-O **Tabuada Turbo** transforma a prática das tabuadas em sessões curtas, organizadas e progressivas de **30 perguntas**, com três modalidades independentes (**Normal**, **Intermediário** e **Difícil**), aprovação perfeita (**30/30 dentro do tempo**), controles completos durante a rodada e funcionamento local-first sem anúncios, compras, cadastro ou coleta de dados pessoais.
+O **Tabuada Turbo** transforma a prática das tabuadas em sessões curtas, organizadas e progressivas de **30 perguntas**, com três modalidades independentes (**Normal**, **Médio** e **Difícil**), aprovação perfeita (**30/30 dentro do tempo**), **Treinador Matemático Inteligente** com 3 níveis de intervenção pedagógica, **Mapa de Aprendizagem** local e funcionamento offline sem anúncios, compras, cadastro ou coleta de dados pessoais.
 
 ## 2. Objetivo educacional
 
@@ -24,7 +24,7 @@ Preparar estudantes de **8 a 10 anos** (especialmente em preparação para olimp
   - Quando instalado como PWA (`display: standalone`), o aplicativo abre diretamente em `/app`, mantendo controle amigável para visitar a página inicial e orientação honesta de fechamento no dispositivo (`CloseAppModal`).
 - **Três Modalidades Independentes (todas liberadas desde o início):**
   - **Normal:** aprendizagem, familiarização e consolidação com distribuição equilibrada do `2` ao `10` e treinamento adaptativo moderado;
-  - **Intermediário:** agilidade e precisão com maior variedade de combinações e frequência ampliada de operações de recuperação rápida;
+  - **Médio:** agilidade e precisão com maior variedade de combinações e frequência ampliada de operações de recuperação rápida (identificador interno `'intermediate'` preservado para compatibilidade);
   - **Difícil:** domínio e rapidez com foco maior nas multiplicações que precisam de reforço e pares mais desafiadores, sem abandonar nenhuma tabuada;
   - **Progresso totalmente separado:** cada modalidade mantém nível atual próprio, contador `0/2` próprio, histórico de rodadas, recordes, estatísticas por operação e conquistas independentes, gerados por um **único motor matemático configurável** ([src/modules/multiplication/generator.ts](src/modules/multiplication/generator.ts)).
 - **Critério Oficial de Aprovação Perfeita (30/30 no prazo):**
@@ -40,8 +40,10 @@ Preparar estudantes de **8 a 10 anos** (especialmente em preparação para olimp
 - **Indicadores Discretos de Concentração e Sistema de Metas:**
   - Apresentação antecipada (antes da rodada), durante a rodada e ao final das metas de acertos (`30/30`), próximo nível e conquista real correspondente;
   - Mensagens motivacionais calmas durante o percurso (`"Respire, pense e responda!"`, `"Continue concentrado!"`, `"Você está evoluindo!"`, `"Mais uma etapa concluída!"`, `"Você está quase lá!"`) sem interromper perguntas nem cobrir alternativas e sem qualquer pretensão diagnóstica/científica.
-- **Treinamento inteligente e Desempenho por Modalidade:**
-  - Classifica cada multiplicação em **Dominada**, **Em desenvolvimento** ou **Precisa de reforço** em cada modalidade e exibe abas independentes no Painel de Desempenho e Conquistas, mantendo compatibilidade fiel com eventuais registros anteriores sem modalidade (`Registro anterior`).
+- **Treinador Matemático Inteligente, Reforço em 3 Níveis e Mapa de Aprendizagem:**
+  - Avalia domínio individual combinando precisão, tempo sem penalizar acertos legítimos mais lentos, múltiplos momentos e resultados de verificações pós-intervenção em `src/core/mathCoach.ts`;
+  - Seleciona progressivamente **Nível 1** (Reforço direcionado com grupos visuais e prática variada), **Nível 2** (Explicação com múltiplas estratégias de raciocínio) ou **Nível 3** (Investigação e reconstrução de pré-requisitos: agrupamentos, adição e adição repetida);
+  - Constrói o **Mapa de Aprendizagem** em `src/core/learningMap.ts` exclusivamente com evidências reais, identifica sinais de sobrecarga para sugerir pausas acolhedoras e gera resumo objetivo para pais ou professores quando o limite de intervenções é atingido (ver [docs/PEDAGOGICAL_ARCHITECTURE.md](docs/PEDAGOGICAL_ARCHITECTURE.md)).
 
 ### Preparação modular futura (em breve)
 A arquitetura possui registro modular preparado, marcado como **Em breve** na tela de seleção (sem simulação nem implementação nesta versão), para: **Adição**, **Subtração**, **Divisão**, **Problemas Matemáticos** e **Desafios Olímpicos**.
@@ -59,10 +61,10 @@ A arquitetura possui registro modular preparado, marcado como **Em breve** na te
 
 ## 5. Arquitetura resumida
 
-- **Núcleo de domínio (`src/core/`):** modalidades (`modalities.ts`), regras matemáticas e progressão 30/30 (`levels.ts`), relógio monotônico e cronômetro pausável (`clock.ts`, `timerEngine.ts`), indicadores de concentração (`concentration.ts`), máquina de sessão (`roundSession.ts`), pontuação (`scoring.ts`), conquistas (`achievements.ts`) e motor adaptativo (`adaptiveIntelligence.ts`).
-- **Camada de persistência (`src/core/storage/`):** banco IndexedDB `tabuada_turbo_db` (`DB_VERSION = 2`) com migração não destrutiva adicionando índice `by_modality` em `rounds`, `factStats` e `levelHistory`, preservação íntegra de dados legados v1 sem inventar modalidade original, transações `readwrite` atômicas, idempotência por `roundId` e sincronização no `localStorage`.
+- **Núcleo de domínio (`src/core/`):** modalidades (`modalities.ts`), regras matemáticas e progressão 30/30 (`levels.ts`), relógio monotônico e cronômetro pausável (`clock.ts`, `timerEngine.ts`), indicadores de concentração (`concentration.ts`), máquina de sessão (`roundSession.ts`), pontuação (`scoring.ts`), conquistas (`achievements.ts`), motor adaptativo (`adaptiveIntelligence.ts`), grafo curricular (`curriculumGraph.ts`), treinador inteligente (`mathCoach.ts`), mapa de aprendizagem (`learningMap.ts`) e reforço em 3 níveis (`reinforcement.ts`).
+- **Camada de persistência (`src/core/storage/`):** banco IndexedDB `tabuada_turbo_db` (`DB_VERSION = 4`) com migração não destrutiva adicionando índice `by_modality`, `reinforcementSessions` e `coachMemory`, preservação íntegra de dados legados sem inventar origem, transações `readwrite` atômicas, idempotência por ID e sincronização no `localStorage`.
 - **Módulos matemáticos (`src/modules/`):** contrato único `MathModuleDefinition` em `registry.ts`, com motor único configurável por modalidade em `src/modules/multiplication/generator.ts`.
-- **Interface mobile-first (`src/features/` & `src/components/ui/`):** telas otimizadas para telas compactas (`360×640+`) sem rolagem horizontal.
+- **Interface mobile-first (`src/features/` & `src/components/ui/`):** telas otimizadas para telas compactas (`360×640+`) sem rolagem horizontal, incluindo `ReinforcementScreen`.
 - **PWA (`public/` + `scripts/swPlugin.mjs` + `src/pwa/`):** manifesto, ícones PNG/SVG e geração automática de `dist/sw.js` no build de produção.
 
 ## 6. Estrutura de diretórios
@@ -89,7 +91,7 @@ TabuadaTurbo/
 │   ├── components/ui/             # Marca, botões, cards, modais (CloseApp/Install/Confirm), seletor de modalidade
 │   ├── core/                      # Motor de domínio, timer pausável, concentração, modalidades, inteligência e storage
 │   ├── modules/                   # Registro modular e gerador configurável de multiplicação
-│   └── features/                  # Telas: landing, home, selection, play, result, performance, achievements
+│   └── features/                  # Telas: landing, home, selection, play, result, reinforcement, performance, achievements
 └── tests/
     ├── setup.ts
     ├── unit/                      # Testes do gerador por modalidade, timer+pausa, níveis 30/30 e inteligência

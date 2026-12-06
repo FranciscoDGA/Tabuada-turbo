@@ -1,13 +1,18 @@
 import { isValidModality } from '../modalities';
 import { createEmptyRecords } from '../scoring';
 import type {
+  ActivityOrigin,
   AnswerRecord,
+  FactCoachMemoryRecord,
+  InterventionLevel,
   LevelBestRecord,
   LevelNumber,
   LevelProgressState,
   MathModuleId,
   ModalityProgressData,
   PersonalRecords,
+  PrerequisiteCheckSummary,
+  ReinforcementSessionRecord,
   RoundSummary,
   TrainingModality,
   UserProfile,
@@ -28,6 +33,34 @@ export function isValidModuleId(value: unknown): value is MathModuleId {
 
 export function isValidLevelNumber(value: unknown): value is LevelNumber {
   return value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+export function isValidInterventionLevel(value: unknown): value is InterventionLevel {
+  return value === 1 || value === 2 || value === 3;
+}
+
+export function isValidActivityOrigin(value: unknown): value is ActivityOrigin {
+  return value === 'free_training' || value === 'family' || value === 'school';
+}
+
+export function normalizePrerequisiteCheckSummary(
+  raw: unknown,
+): PrerequisiteCheckSummary | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.checked !== 'boolean') {
+    return null;
+  }
+  return {
+    checked: obj.checked,
+    groupingPassed: typeof obj.groupingPassed === 'boolean' ? obj.groupingPassed : false,
+    additionPassed: typeof obj.additionPassed === 'boolean' ? obj.additionPassed : false,
+    repeatedAdditionPassed:
+      typeof obj.repeatedAdditionPassed === 'boolean' ? obj.repeatedAdditionPassed : false,
+    gapDetected: typeof obj.gapDetected === 'boolean' ? obj.gapDetected : false,
+  };
 }
 
 function asNonNegativeInt(value: unknown, fallback: number): number {
@@ -182,8 +215,25 @@ export function normalizeUserProfile(raw: unknown, fallback: UserProfile): UserP
     ? (obj.modalityProgress as Record<string, unknown>)
     : {};
 
+  const levelProgress = normalizeLevelProgress(obj.levelProgress, fallback.levelProgress);
+  const records = normalizePersonalRecords(obj.records, createEmptyRecords());
+  const totals = {
+    completedRounds: asNonNegativeInt(
+      rawTotals.completedRounds,
+      fallback.totals.completedRounds,
+    ),
+    totalQuestions: asNonNegativeInt(rawTotals.totalQuestions, fallback.totals.totalQuestions),
+    totalCorrect: asNonNegativeInt(rawTotals.totalCorrect, fallback.totals.totalCorrect),
+    totalCorrectWithinTime: asNonNegativeInt(
+      rawTotals.totalCorrectWithinTime,
+      fallback.totals.totalCorrectWithinTime,
+    ),
+  };
+  const unlockedAchievementIds = asStringArray(obj.unlockedAchievementIds);
+
   // Perfis legados (sem modalityProgress) preservam seus totais/níveis originais
-  // e iniciam as 3 modalidades vazias sem inventar a modalidade de origem dos dados antigos.
+  // e iniciam as modalidades com histórico zerado sem inventar a modalidade de origem,
+  // mantendo o nível já conquistado disponível no modo Normal.
   const modalityProgress: Record<TrainingModality, ModalityProgressData> = hasModalityProgress
     ? {
         normal: normalizeModalityProgress(rawModProgress.normal, fallback.modalityProgress.normal),
@@ -194,34 +244,41 @@ export function normalizeUserProfile(raw: unknown, fallback: UserProfile): UserP
         hard: normalizeModalityProgress(rawModProgress.hard, fallback.modalityProgress.hard),
       }
     : {
-        normal: createEmptyModalityProgress(),
+        normal: createEmptyModalityProgress({ ...levelProgress }),
         intermediate: createEmptyModalityProgress(),
         hard: createEmptyModalityProgress(),
       };
 
-  const levelProgress = normalizeLevelProgress(obj.levelProgress, fallback.levelProgress);
-  const records = normalizePersonalRecords(obj.records, createEmptyRecords());
+  const hasLegacySnapshot =
+    typeof obj.legacyPreserved === 'object' && obj.legacyPreserved !== null;
+  const shouldCreateLegacySnapshot =
+    !hasModalityProgress &&
+    (totals.completedRounds > 0 ||
+      levelProgress.currentLevel > 1 ||
+      levelProgress.level4Mastered ||
+      unlockedAchievementIds.length > 0);
+
+  const legacyPreserved = hasLegacySnapshot
+    ? normalizeModalityProgress(obj.legacyPreserved, createEmptyModalityProgress())
+    : shouldCreateLegacySnapshot
+      ? {
+          levelProgress,
+          records,
+          totals,
+          unlockedAchievementIds,
+        }
+      : undefined;
 
   return {
     id: 'default',
     schemaVersion: asNonNegativeInt(obj.schemaVersion, fallback.schemaVersion),
     selectedModality,
     modalityProgress,
+    ...(legacyPreserved ? { legacyPreserved } : {}),
     levelProgress,
     records,
-    totals: {
-      completedRounds: asNonNegativeInt(
-        rawTotals.completedRounds,
-        fallback.totals.completedRounds,
-      ),
-      totalQuestions: asNonNegativeInt(rawTotals.totalQuestions, fallback.totals.totalQuestions),
-      totalCorrect: asNonNegativeInt(rawTotals.totalCorrect, fallback.totals.totalCorrect),
-      totalCorrectWithinTime: asNonNegativeInt(
-        rawTotals.totalCorrectWithinTime,
-        fallback.totals.totalCorrectWithinTime,
-      ),
-    },
-    unlockedAchievementIds: asStringArray(obj.unlockedAchievementIds),
+    totals,
+    unlockedAchievementIds,
     settings: {
       soundEnabled:
         typeof rawSettings.soundEnabled === 'boolean'
@@ -259,6 +316,9 @@ export function normalizeRoundSummary(raw: unknown): RoundSummary | null {
     id: obj.id,
     moduleId: obj.moduleId,
     modality: isValidModality(obj.modality) ? obj.modality : null,
+    ...(isValidActivityOrigin(obj.activityOrigin)
+      ? { activityOrigin: obj.activityOrigin }
+      : {}),
     roundNumber: asNonNegativeInt(obj.roundNumber, 1),
     level: isValidLevelNumber(obj.level) ? obj.level : 1,
     timeLimitMs: asNonNegativeInt(obj.timeLimitMs, 10_000),
@@ -324,4 +384,89 @@ export function validateAnswerRecord(answer: AnswerRecord): void {
   if (answer.selectedAnswer !== null && !Number.isFinite(answer.selectedAnswer)) {
     throw new Error(`Resposta selecionada inválida na questão ${answer.questionIndex}`);
   }
+}
+
+export function normalizeReinforcementSession(
+  raw: unknown,
+): ReinforcementSessionRecord | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.id !== 'string' ||
+    obj.id.length === 0 ||
+    !isValidModuleId(obj.moduleId) ||
+    !isValidModality(obj.modality)
+  ) {
+    return null;
+  }
+
+  const prerequisiteCheck = normalizePrerequisiteCheckSummary(obj.prerequisiteCheck);
+  const strategiesUsed = asStringArray(obj.strategiesUsed);
+
+  return {
+    id: obj.id,
+    moduleId: obj.moduleId,
+    modality: obj.modality,
+    sourceRoundId: typeof obj.sourceRoundId === 'string' && obj.sourceRoundId.length > 0
+      ? obj.sourceRoundId
+      : null,
+    ...(isValidInterventionLevel(obj.interventionLevel)
+      ? { interventionLevel: obj.interventionLevel }
+      : {}),
+    ...(strategiesUsed.length > 0 ? { strategiesUsed } : {}),
+    ...(prerequisiteCheck ? { prerequisiteCheck } : {}),
+    ...(isValidActivityOrigin(obj.activityOrigin)
+      ? { activityOrigin: obj.activityOrigin }
+      : {}),
+    targetFactKeys: asStringArray(obj.targetFactKeys),
+    practiceTotal: asNonNegativeInt(obj.practiceTotal, 0),
+    practiceCorrect: asNonNegativeInt(obj.practiceCorrect, 0),
+    verificationTotal: asNonNegativeInt(obj.verificationTotal, 0),
+    verificationCorrect: asNonNegativeInt(obj.verificationCorrect, 0),
+    verifiedFactKeys: asStringArray(obj.verifiedFactKeys),
+    stillNeedsAttentionFactKeys: asStringArray(obj.stillNeedsAttentionFactKeys),
+    completedAt: asNonNegativeInt(obj.completedAt, 0),
+  };
+}
+
+export function normalizeFactCoachMemory(raw: unknown): FactCoachMemoryRecord | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.id !== 'string' ||
+    obj.id.length === 0 ||
+    !isValidModuleId(obj.moduleId) ||
+    !isValidModality(obj.modality) ||
+    typeof obj.factKey !== 'string' ||
+    obj.factKey.length === 0
+  ) {
+    return null;
+  }
+
+  return {
+    id: obj.id,
+    moduleId: obj.moduleId,
+    modality: obj.modality,
+    factKey: obj.factKey,
+    interventionsCount: asNonNegativeInt(obj.interventionsCount, 0),
+    level1Count: asNonNegativeInt(obj.level1Count, 0),
+    level2Count: asNonNegativeInt(obj.level2Count, 0),
+    level3Count: asNonNegativeInt(obj.level3Count, 0),
+    strategiesTried: asStringArray(obj.strategiesTried),
+    verificationAttempts: asNonNegativeInt(obj.verificationAttempts, 0),
+    verificationPasses: asNonNegativeInt(obj.verificationPasses, 0),
+    consecutiveVerificationPasses: asNonNegativeInt(obj.consecutiveVerificationPasses, 0),
+    lastInterventionLevel: isValidInterventionLevel(obj.lastInterventionLevel)
+      ? obj.lastInterventionLevel
+      : null,
+    lastVerificationPassed:
+      typeof obj.lastVerificationPassed === 'boolean' ? obj.lastVerificationPassed : null,
+    lastPrerequisiteCheck: normalizePrerequisiteCheckSummary(obj.lastPrerequisiteCheck),
+    distinctSessionDays: asStringArray(obj.distinctSessionDays),
+    updatedAt: asNonNegativeInt(obj.updatedAt, 0),
+  };
 }
